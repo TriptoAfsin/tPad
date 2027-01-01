@@ -104,7 +104,7 @@ Made-up notes: lists, JSON, logs, Bangla, long paragraphs. The large set is 34 M
 
 | System | |
 |---|---|
-| Windows 10 or 11 | The setup program installs to Program Files, after one approval. The portable zip needs no installing |
+| Windows 10 or 11, x64 and ARM | The setup program installs to Program Files, after one approval. The portable zip needs no installing |
 | macOS, Apple silicon and Intel | `brew install --cask triptoafsin/tap/tpad`, or the disk image |
 | Linux, x64 and ARM | `.deb`, `.AppImage` or `.tar.gz` |
 
@@ -142,7 +142,7 @@ On a Mac, Ctrl is ⌘ and Replace is ⇧⌘H.
 ## Your notes
 
 They're plain text files, and they are **not encrypted**. Don't keep passwords in them. See
-[SECURITY.md](SECURITY.md).
+[PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md).
 
 | Windows | `%LOCALAPPDATA%\tPad` |
 |---|---|

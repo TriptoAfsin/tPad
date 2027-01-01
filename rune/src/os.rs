@@ -16,11 +16,30 @@ pub const SHOW_FILE: &str = if WINDOWS { "Show in Explorer" } else if MAC { "Sho
 /// Where notes and settings are kept.
 pub fn data_dir() -> Option<PathBuf> {
     let var = |n: &str| std::env::var_os(n).filter(|v| !v.is_empty()).map(PathBuf::from);
-    if WINDOWS { return var("LOCALAPPDATA").map(|d| d.join("tPad")); }
+    if WINDOWS {
+        let local = var("LOCALAPPDATA")?;
+        // Windows gives an app from the Store a private copy of that folder, which Explorer can't find. This one it can.
+        return Some(match package() { Some(p) => local.join("Packages").join(p).join("LocalState").join("tPad"), None => local.join("tPad") });
+    }
     let home = var("HOME")?;
     if MAC { return Some(home.join("Library/Application Support/tPad")); }
     // The rule for XDG_DATA_HOME says a relative path is to be ignored.
     Some(var("XDG_DATA_HOME").filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(".local/share")).join("tPad"))
+}
+
+/// The name of the Store package this tPad runs from, if it came from there.
+pub fn package() -> Option<&'static str> {
+    static NAME: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| {
+        #[cfg(windows)] {
+            #[link(name = "kernel32")]
+            unsafe extern "system" { fn GetCurrentPackageFamilyName(len: *mut u32, name: *mut u16) -> i32; }
+            let (mut name, mut len) = ([0u16; 256], 256u32);
+            // SAFETY: `len` is the room in `name`, and comes back as the length with its ending zero.
+            if unsafe { GetCurrentPackageFamilyName(&mut len, name.as_mut_ptr()) } == 0 && len > 1 { return Some(String::from_utf16_lossy(&name[..len as usize - 1])); }
+        }
+        None
+    }).as_deref()
 }
 
 /// A shortcut as this system writes it, key by key. They are all given the Windows way, like `Ctrl+Shift+T`.

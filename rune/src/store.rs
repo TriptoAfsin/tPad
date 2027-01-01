@@ -71,11 +71,39 @@ pub struct Index { pub next: u64, pub active: u64, pub notes: Vec<Meta>, pub set
     #[serde(skip)] pub move_history: bool }
 
 pub struct Store { pub dir: PathBuf }
+/// Copies another tPad's notes here when this one has none yet. The list of notes goes last, so a copy cut short starts over.
+fn bring(old: &Path, new: &Path) {
+    if new.join("index.json").exists() || !old.join("index.json").exists() { return; }
+    for folder in ["notes", "themes"] {
+        let _ = fs::create_dir_all(new.join(folder));
+        for f in fs::read_dir(old.join(folder)).into_iter().flatten().flatten() { if fs::copy(f.path(), new.join(folder).join(f.file_name())).is_err() { return; } }
+    }
+    for list in ["history.json", "index.json"] { if old.join(list).exists() && fs::copy(old.join(list), new.join(list)).is_err() { return; } }
+}
+#[cfg(test)]
+mod moving {
+    use super::*;
+    #[test] fn notes_come_along_once_and_the_old_ones_stay() {
+        let d = std::env::temp_dir().join(format!("tpad-bring-{}", std::process::id()));
+        let (old, new) = (d.join("old"), d.join("new"));
+        fs::create_dir_all(old.join("notes")).unwrap();
+        fs::write(old.join("notes/1.txt"), "kept").unwrap(); fs::write(old.join("history.json"), "[]").unwrap(); fs::write(old.join("index.json"), "{}").unwrap();
+        bring(&old, &new);
+        assert_eq!(fs::read_to_string(new.join("notes/1.txt")).unwrap(), "kept");
+        assert!(new.join("index.json").exists() && new.join("history.json").exists() && old.join("notes/1.txt").exists());
+        fs::write(new.join("notes/1.txt"), "newer").unwrap();
+        bring(&old, &new);
+        assert_eq!(fs::read_to_string(new.join("notes/1.txt")).unwrap(), "newer", "a second start must not bring old text back");
+        fs::remove_dir_all(&d).unwrap();
+    }
+}
 impl Store {
     pub fn open() -> Self {
         let dir = std::env::var_os("TPAD_HOME").map(PathBuf::from)
             .or_else(|| crate::os::data_dir())
             .unwrap_or_else(|| ".tpad".into());
+        // The first start of the Store's tPad: bring the notes of one installed with the setup program.
+        if crate::os::package().is_some() && let Some(old) = std::env::var_os("LOCALAPPDATA") { bring(&Path::new(&old).join("tPad"), &dir); }
         Self::at(&dir)
     }
     pub fn at(dir: &Path) -> Self {

@@ -25,13 +25,20 @@ jobs:
 
   windows:
     needs: version
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, arch: x64 }
+          - { os: windows-11-arm, arch: arm64 }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
       run:
         shell: pwsh
     env:
       VERSION: ${{ needs.version.outputs.version }}
+      ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -48,7 +55,7 @@ jobs:
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
-          & $iscc "/DAppVersion=$env:VERSION" installer\tpad.iss
+          & $iscc "/DAppVersion=$env:VERSION" "/DArch=$env:ARCH" installer\tpad.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Try the installer
         run: |
@@ -66,11 +73,46 @@ jobs:
         run: |
           New-Item -ItemType Directory portable | Out-Null
           Copy-Item rune\target\release\tpad.exe, LICENSE, README.md portable
-          Compress-Archive portable\* "out\tPad_$($env:VERSION)_x64_portable.zip"
+          Compress-Archive portable\* "out\tPad_$($env:VERSION)_$($env:ARCH)_portable.zip"
       - uses: actions/upload-artifact@v7
         with:
-          name: windows
+          name: windows-${{ matrix.arch }}
           path: out/*
+          if-no-files-found: error
+      # Unsigned: the Store signs it. See packaging/store/README.md.
+      - name: Microsoft Store package
+        env:
+          STORE_NAME: ${{ vars.STORE_NAME }}
+          STORE_PUBLISHER: ${{ vars.STORE_PUBLISHER }}
+          STORE_PUBLISHER_NAME: ${{ vars.STORE_PUBLISHER_NAME }}
+        run: |
+          python -m pip install -q pillow
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python scripts/msix.py rune/target/release/tpad.exe $env:ARCH store
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Try the Store package
+        run: |
+          # Developer mode installs the package's own folder, which needs no signature.
+          reg add HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock /v AllowDevelopmentWithoutDevLicense /t REG_DWORD /d 1 /f | Out-Null
+          # Notes of a tPad from the setup program, which the Store's should bring along.
+          $old = "$env:LOCALAPPDATA\tPad"; New-Item -ItemType Directory -Force "$old\notes" | Out-Null
+          [IO.File]::WriteAllText("$old\notes\1.txt", "from before")
+          [IO.File]::WriteAllText("$old\index.json", '{"next":2,"active":1,"notes":[{"id":1,"title":"from before"}]}')
+          Add-AppxPackage -Register "store\store-$env:ARCH\AppxManifest.xml"
+          $p = Get-AppxPackage | Where-Object { $_.InstallLocation -like "*store-$env:ARCH" }
+          if (-not $p) { throw "It did not install" }
+          Start-Process "shell:AppsFolder\$($p.PackageFamilyName)!tPad"
+          Start-Sleep 8
+          $run = Get-Process tpad
+          "Running from $($run.Path)"
+          [void]$run.CloseMainWindow(); if (-not $run.WaitForExit(8000)) { throw "It did not close" }
+          $mine = "$env:LOCALAPPDATA\Packages\$($p.PackageFamilyName)\LocalState\tPad"
+          if ((Get-Content "$mine\notes\1.txt" -Raw) -ne "from before") { throw "The notes did not come along" }
+          Remove-AppxPackage $p
+      - uses: actions/upload-artifact@v7
+        with:
+          name: store-${{ matrix.arch }}
+          path: store/*.msix
           if-no-files-found: error
 
   macos:
@@ -202,9 +244,9 @@ jobs:
           path: all
       - name: Checksums
         run: |
-          mkdir out && mv all/windows/* all/macos-*/* all/linux-*/* out/
+          mkdir out && mv all/windows-*/* all/macos-*/* all/linux-*/* out/
           cd out && sha256sum * > ../SHA256SUMS.txt && mv ../SHA256SUMS.txt . && cat SHA256SUMS.txt
-          test "$(ls | wc -l)" = 11
+          test "$(ls | wc -l)" = 13
       - uses: actions/upload-artifact@v7
         with:
           name: tPad

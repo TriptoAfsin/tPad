@@ -121,6 +121,8 @@ fn notes(s: &App, l: &Look) -> El {
 #[cfg(windows)]
 fn setup(s: &App, l: &Look) -> Vec<El> {
     use crate::assoc::State;
+    let default = || card(l, &ic::CHECK, "Make it the default", "Windows asks you to choose: pick tPad for each kind of file, and its icon follows.", Some(words(l, "Open Windows settings", "types-default", |s, tx| if !crate::assoc::choose_defaults() { s.say("Couldn't open Windows settings", Some(tx)) })));
+    if os::package().is_some() { return vec![card(l, &ic::OPEN, "Open files with tPad", "tPad is in \u{201c}Open with\u{201d} for the files below. The Microsoft Store set that up.", None), default()]; }
     let (what, name) = match s.types {
         State::Off => ("Adds tPad to \u{201c}Open with\u{201d} in Explorer, and to Windows' list of default apps. Only for you, and you can undo it here.".to_string(), "Set up"),
         State::On => ("tPad is in \u{201c}Open with\u{201d} for the files below.".into(), "Remove"),
@@ -128,7 +130,7 @@ fn setup(s: &App, l: &Look) -> Vec<El> {
     };
     let mut setup = vec![card(l, &ic::OPEN, "Open files with tPad", what, Some(words(l, name, "types-setup", |s, tx| s.set_up_types(tx))))];
     if s.types == State::On {
-        setup.push(card(l, &ic::CHECK, "Make it the default", "Windows asks you to choose: pick tPad for each kind of file, and its icon follows.", Some(words(l, "Open Windows settings", "types-default", |s, tx| if !crate::assoc::choose_defaults() { s.say("Couldn't open Windows settings", Some(tx)) }))));
+        setup.push(default());
     }
     setup
 }

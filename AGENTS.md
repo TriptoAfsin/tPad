@@ -12,7 +12,7 @@ adding anything that reads files, opens links or talks to another program.
 | `blood/` | Parked until Blood has a stable version, so don't add to it unless asked. Also on the `blood` branch. The [Blood](https://blood-lang.org) build, based on NotepadBlood (MIT, see `blood/LICENSE`). Same look, fewer features: see `README.md`. Notes are in `app/notes.blood` and `app/store.blood`, commands in `app/actions.blood`, the window in `native/chrome.h`, `menu.h`, `sheet.h` and `bar.h`. Run `python scripts/skin.py` after changing `shared/themes.json` or `rune/src/icons.rs` |
 | `shared/themes.json` | The built-in themes, used by both builds |
 | `installer/tpad.iss`, `rune/rune.toml` | The Windows installer, and what goes into the macOS and Linux packages |
-| `packaging/` | The Homebrew cask and the release page's list of downloads |
+| `packaging/`, `scripts/msix.py` | The Homebrew cask, the release page's list of downloads, and the Microsoft Store package and listing |
 | `.github/workflows/` | `check.yml` tests on all three systems. `release.yml` builds, tries and publishes the downloads |
 | `scripts/screens.py` | Draws every screen to `docs/screens` |
 

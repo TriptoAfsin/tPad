@@ -13,7 +13,7 @@ The first release.
 - Smooth scrolling in step with the screen, faster on long scrolls, and with the middle mouse button.
 - Word wrap and line numbers, each with its own switch.
 - Soft hover fades throughout, off when your system has animations off.
-- The installer puts tPad in Program Files.
+- The installer puts tPad in Program Files. There is one for Windows on ARM too.
 - macOS and Linux versions, with a disk image, a Homebrew cask, `.deb`, AppImage and `.tar.gz`.
 - Interface size, from 80% to 200%.
 - The status bar shows the file's size, and its path if you like. Settings pick each part of it.

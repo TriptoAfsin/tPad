@@ -4,6 +4,15 @@
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
+; x64, or arm64 for the version made for ARM processors.
+#ifndef Arch
+  #define Arch "x64"
+#endif
+#if Arch == "arm64"
+  #define Allowed "arm64"
+#else
+  #define Allowed "x64compatible"
+#endif
 #ifndef Exe
   #define Exe "..\rune\target\release\tpad.exe"
 #endif
@@ -22,11 +31,11 @@ DisableProgramGroupPage=yes
 DisableDirPage=auto
 PrivilegesRequired=admin
 PrivilegesRequiredOverridesAllowed=commandline
-ArchitecturesAllowed=x64compatible
-ArchitecturesInstallIn64BitMode=x64compatible
+ArchitecturesAllowed={#Allowed}
+ArchitecturesInstallIn64BitMode={#Allowed}
 MinVersion=10.0.17763
 OutputDir=..\out
-OutputBaseFilename=tPad_{#AppVersion}_x64_setup
+OutputBaseFilename=tPad_{#AppVersion}_{#Arch}_setup
 SetupIconFile=..\assets\tpad.ico
 UninstallDisplayIcon={app}\tpad.exe
 UninstallDisplayName=tPad
