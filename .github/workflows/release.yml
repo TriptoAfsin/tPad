@@ -228,4 +228,4 @@ jobs:
           TOKEN: ${{ secrets.PACKAGES_TOKEN }}
         run: |
           if [ -z "$TOKEN" ]; then echo "No PACKAGES_TOKEN: the tap picks this up within the hour"; exit 0; fi
-          GH_TOKEN="$TOKEN" gh workflow run update.yml -R TriptoAfsin/homebrew-tap || echo "::warning::Couldn't start the tap's update. It runs by itself within the hour."
+          GH_TOKEN="$TOKEN" gh workflow run update-tpad.yml -R TriptoAfsin/homebrew-tap || echo "::warning::Couldn't start the tap's update. It runs by itself within the hour."
