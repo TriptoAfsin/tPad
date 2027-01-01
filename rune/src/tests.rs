@@ -524,6 +524,7 @@ fn page(rt: &Runtime<App>) -> f64 { rt.scroll_offset_f64(&ui::page_key(rt.state.
     let mut rt = start(&d, vec![]);
     assert!(rt.presented("menu-row").is_none());
     rt.state.set.menu_bar = true; let _ = rt.update(|_, _| {}); run(&mut rt, 4);
+    assert!(rt.presented("menu-row").unwrap().0[1] < rt.presented("bar").unwrap().0[1], "the menus are above the tabs");
     typed(&mut rt, "words");
     rt.click_by_role("menuitem", "File"); run(&mut rt, 20);
     assert!(rt.state.bar.is_open());

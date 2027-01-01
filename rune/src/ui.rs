@@ -8,6 +8,11 @@ use rune_kit::{ScrollBar, SplitPane, Dialog, DialogMetrics, CodeEditor, IconButt
 mod settings;
 pub use settings::visit;
 pub const BAR: f32 = 48.0;
+/// The menu bar's row. It sits above the tabs and has the window's buttons, when it is switched on.
+const MENUS: f32 = 34.0;
+fn menus_on(s: &App) -> bool { s.set.menu_bar && !os::MAC }
+/// Where the page starts.
+fn top(s: &App) -> f32 { if menus_on(s) { BAR + MENUS } else { BAR } }
 /// The frame showing around the page.
 const FRAME: f32 = 8.0;
 /// How far find and history float inside the page.
@@ -58,7 +63,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let l = look(&s.shown(cx.system_dark(), rgb(cx.accent())));
     let size = s.set.ui.clamp(UI_SIZES[0], UI_SIZES[UI_SIZES.len() - 1]);
     cx.zoom(size);
-    cx.titlebar_height(BAR * size);
+    cx.titlebar_height(if menus_on(s) { MENUS } else { BAR } * size);
     let mut layer = vec![];
     // The page is a rounded card on the window's frame, which carries the tabs, the shelf and the status bar.
     let mut body = col().key("card-page").grow(1.0).h_full().min_w(0.0).radius(PAGE).fill(l.bg).border(1.0, l.line);
@@ -72,9 +77,10 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     });
     if let Some(n) = &s.notice { body = body.child(notice(n, &l)); }
     let main = row().grow(1.0).w_full().min_h(0.0).child(shelf(s, &l)).child(row().grow(1.0).h_full().min_w(0.0).pl(if s.set.shelf { 0.0 } else { FRAME }).pr(FRAME).child(body));
-    let bar = (s.set.menu_bar && !os::MAC).then(|| crate::menus::bar(s, &l.k, &mut layer).key("menu-bar"));
+    let edge = cx.chrome_insets();
+    let bar = menus_on(s).then(|| row().key("menu-row").w_full().h(MENUS).pl(edge.leading.max(FRAME)).pr(edge.trailing).center_y().window_drag().child(crate::menus::bar(s, &l.k, &mut layer)).child(el().key("menu-drag").grow(1.0).h_full().window_drag()));
     let bottom = if s.set.status.any() { status(s, &l, &mut layer) } else { el().key("status").w_full().h(FRAME) };
-    let mut root = col().key("root").hover_motion_within(WARM, COOL).w_full().h_full().fill(l.panel).child(title_bar(s, cx, &l)).children(bar.map(|b| row().key("menu-row").w_full().h(30.0).px(FRAME).center_y().child(b))).child(main).child(bottom)
+    let mut root = col().key("root").hover_motion_within(WARM, COOL).w_full().h_full().fill(l.panel).children(bar).child(title_bar(s, cx, &l)).child(main).child(bottom)
         .on_drop_files(|s: &mut App, p, tx| for p in p { s.open_path(p, tx) });
     // Option+Z types an omega on a Mac, so it has to be caught before the note gets it.
     if os::MAC { root = root.on_key_preview(|s: &mut App, e, tx| e.mods.alt && !e.mods.cmd && matches!(&e.key, rune::Key::Text(c) if c.eq_ignore_ascii_case("z") || c == "\u{3a9}") && s.key(e, tx)); }
@@ -86,15 +92,16 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
 
 // Title bar, tabs and shelf
 fn title_bar(s: &App, cx: &mut Cx<App>, l: &Look) -> El {
-    let edge = cx.chrome_insets();
+    // Under the menu bar the whole row is free: the window's buttons are up there.
+    let (left, right) = if menus_on(s) { (FRAME, FRAME) } else { let e = cx.chrome_insets(); (e.leading.max(FRAME), e.trailing) };
     cx.caption_color(l.text);
     let n = s.live().count().max(1) as f32;
     // Every tab is exactly this wide: they shrink together, then the row scrolls.
-    let room = cx.window_width() - edge.leading - edge.trailing - 4.0 * 32.0 - 56.0;
+    let room = cx.window_width() - left - right - 4.0 * 32.0 - 56.0;
     let hidden = n * TAB_MIN > room;
     let room = if hidden { room - 52.0 } else { room };
     let w = (room / n).floor().clamp(TAB_MIN, TAB_MAX);
-    let mut bar = row().key("bar").w_full().h(BAR).pl(edge.leading.max(FRAME)).pr(edge.trailing).gap(4.0).center_y().fill(l.panel).window_drag();
+    let mut bar = row().key("bar").w_full().h(BAR).pl(left).pr(right).gap(4.0).center_y().fill(l.panel).window_drag();
     bar = bar.child(if s.set.shelf { l.icon(&ic::TABS, "Show tabs", "Ctrl+Shift+E", false, flip) } else { l.icon(&ic::SHELF, "Show shelf", "Ctrl+Shift+E", false, flip) }.key("view"));
     if s.set.shelf {
         bar = bar.child(row().key("name").grow(1.0).min_w(0.0).h_full().px(8.0).center_y().window_drag().child(l.label(s.cur().title())).transition(Transition::opacity()));
@@ -263,7 +270,7 @@ fn find_box(s: &App, cx: &mut Cx<App>, l: &Look) -> El {
     let count = if f.q.text.is_empty() { String::new() } else if f.hits.is_empty() { "No matches".into() } else { match at { Some(i) => format!("{} of {}", i + 1, f.hits.len()), None => format!("{} found", f.hits.len()) } };
     let tabs = SegmentedControl::new(&["Find", "Replace"], Some(f.replace as usize)).key("find-mode").label("Find or replace").on_pick(|s: &mut App, i, tx: &mut Tx| { s.find.replace = i == 1; tx.focus("find-q", false) }).build(&l.k);
     let (w, h) = (cx.window_width(), cx.window_height());
-    let mut b = col().key("find").pin(None, Some(BAR + FLOAT), Some(if w < 448.0 { FRAME } else { FRAME + FLOAT }), None).w(400f32.min(w - 16.0)).max_h(h - BAR - 56.0).padding(12.0).gap(10.0).radius(12.0).fill(l.raised).border(1.0, l.line).shadow(10.0, 36.0, Color::BLACK.alpha(0.3)).hit()
+    let mut b = col().key("find").pin(None, Some(top(s) + FLOAT), Some(if w < 448.0 { FRAME } else { FRAME + FLOAT }), None).w(400f32.min(w - 16.0)).max_h(h - top(s) - 56.0).padding(12.0).gap(10.0).radius(12.0).fill(l.raised).border(1.0, l.line).shadow(10.0, 36.0, Color::BLACK.alpha(0.3)).hit()
         .role("dialog").label("Find and replace").transition(Transition::offset(0.0, -10.0))
         .child(row().w_full().center_y().child(tabs).child(el().grow(1.0)).child(l.icon(&ic::CLOSE, "Close", "Esc", false, |s, tx| s.close_find(tx)).key("f-close")))
         .child(field(l, &f.q, "find-q", "Find in this note", |s| &mut s.find.q, |s, tx| s.find_step(false, tx), |s, _| s.refresh()).w_full());
@@ -342,10 +349,10 @@ fn ago(t: u64) -> String {
 }
 fn panel(s: &App, cx: &mut Cx<App>, l: &Look) -> El {
     let (w, h) = (cx.window_width(), cx.window_height());
-    let card = col().key("card").w(400f32.min(w - 16.0)).max_h(h - BAR - 56.0).radius(12.0).fill(l.raised).border(1.0, l.line).shadow(8.0, 28.0, Color::BLACK.alpha(0.28)).hit()
+    let card = col().key("card").w(400f32.min(w - 16.0)).max_h(h - top(s) - 56.0).radius(12.0).fill(l.raised).border(1.0, l.line).shadow(8.0, 28.0, Color::BLACK.alpha(0.28)).hit()
         .on_key_preview(|s: &mut App, e, tx| s.pick_key(e, tx)).transition(Transition::offset(24.0, 0.0));
     let card = history(s, card, l);
-    el().key("panel").absolute(0.0, BAR).w_full().h(h - BAR).child(el().key("away").absolute(0.0, 0.0).w_full().h_full().on_press(move |s: &mut App, tx: &mut Tx| if s.panel == Some(Panel::History) { s.toggle_panel(Panel::History, tx) })).child(card.pin(None, Some(FLOAT), Some(if w < 448.0 { FRAME } else { FRAME + FLOAT }), None))
+    el().key("panel").absolute(0.0, top(s)).w_full().h(h - top(s)).child(el().key("away").absolute(0.0, 0.0).w_full().h_full().on_press(move |s: &mut App, tx: &mut Tx| if s.panel == Some(Panel::History) { s.toggle_panel(Panel::History, tx) })).child(card.pin(None, Some(FLOAT), Some(if w < 448.0 { FRAME } else { FRAME + FLOAT }), None))
 }
 fn history(s: &App, card: El, l: &Look) -> El {
     let mut list = col().key("hits").w_full().px(6.0).pb(6.0).min_h(0.0).shrink().scroll(ScrollSpec::default());

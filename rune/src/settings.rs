@@ -84,7 +84,7 @@ fn appearance(s: &App, cx: &mut Cx<App>, l: &Look) -> El {
     let (first, second) = if on_dark { (night, light) } else { (light, night) };
     col().w_full().gap(26.0)
         .child(section(l, "Layout", [card(l, &ic::SUN, "Mode", format!("System follows {} between your light and dark theme.", os::NAME), Some(mode)), card(l, &ic::SHELF, "Open notes", "Tabs along the top, or a list down the side.", Some(view)), card(l, &ic::RESIZE, "Interface size", "Makes everything in the window larger or smaller, notes included.", Some(size))]
-            .into_iter().chain((!os::MAC).then(|| toggle(l, &ic::MENUBAR, "Menu bar", "File, Edit, View and Help in a row under the tabs.", s.set.menu_bar, |s| s.set.menu_bar ^= true)))))
+            .into_iter().chain((!os::MAC).then(|| toggle(l, &ic::MENUBAR, "Menu bar", "File, Edit, View and Help in a row above the tabs.", s.set.menu_bar, |s| s.set.menu_bar ^= true)))))
         .child(section(l, "Accent", [accent(s, windows, dark, l)]))
         .child(first).child(second)
         .child(section(l, "Status bar", [l.note("What the bar at the bottom shows. Turn everything off and the bar goes too.").wrap(), parts(s, l)]))

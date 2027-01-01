@@ -17,5 +17,5 @@ The first release.
 - macOS and Linux versions, with a disk image, a Homebrew cask, `.deb`, AppImage and `.tar.gz`.
 - Interface size, from 80% to 200%.
 - The status bar shows the file's size, and its path if you like. Settings pick each part of it.
-- A menu bar: at the top of the screen on macOS, and in the window on Windows and Linux once you switch it on.
+- A menu bar: at the top of the screen on macOS, and above the tabs on Windows and Linux once you switch it on.
 - With many notes open, a button shows how many, and the arrows pick one from the list (Ctrl+P).

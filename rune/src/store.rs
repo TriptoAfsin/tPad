@@ -47,7 +47,7 @@ pub struct Frame { pub at: (i32, i32), pub size: (u32, u32), pub scale: f64, pub
 pub struct Settings { pub mode: Mode, pub light: String, pub dark: String, pub accent: String,
     /// The note shown beside the active one, whether it is on the left, and the left pane's share.
     pub beside: Option<u64>, pub beside_left: bool, pub split: f32,
-    pub wrap: bool, pub numbers: bool, pub spell: bool, pub speed_up: bool, pub shelf: bool, /// File, Edit and View under the tabs. Macs have theirs at the top of the screen.
+    pub wrap: bool, pub numbers: bool, pub spell: bool, pub speed_up: bool, pub shelf: bool, /// File, Edit and View above the tabs. Macs have theirs at the top of the screen.
     pub menu_bar: bool, pub status: StatusBar, pub zoom: f32, /// The size of the whole window's contents.
     pub ui: f32, pub font: String, pub font_size: f32, pub frame: Option<Frame> }
 /// What the bar at the bottom shows. With nothing picked there is no bar.
