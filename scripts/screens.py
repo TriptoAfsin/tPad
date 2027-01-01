@@ -28,7 +28,7 @@ SHOTS = [
     ("tabs", None, "960x600", "Light", "Light", "Dark"), ("shelf", "shelf", "960x600", "Dark", "Light", "Charcoal"),
     ("menu", "menu", "960x600", "Dark", "Light", "Carbon"), ("tab-menu", "tab-menu", "960x600", "Light", "Paper", "Dark"),
     ("find", "find", "960x600", "Light", "Latte", "Dark"), ("history", "history", "960x600", "Dark", "Light", "Mocha"),
-    ("settings", "settings", "960x700", "Dark", "Light", "Nord"), ("shortcuts", "keys", "960x700", "Dark", "Light", "Dark"),
+    ("settings", "settings", "960x700", "Dark", "Light", "tFiles"), ("settings-editor", "settings-editor", "960x700", "Dark", "Light", "Charcoal"), ("settings-notes", "settings-notes", "960x700", "Light", "Paper", "Dark"), ("settings-types", "settings-types", "960x700", "Dark", "Light", "tFiles"), ("shortcuts", "keys", "960x700", "Dark", "Light", "Dark"),
     ("split", "split", "960x600", "Dark", "Light", "Charcoal"), ("diff", "diff", "960x600", "Light", "Light", "Dark"), ("diff-dark", "diff", "960x600", "Dark", "Light", "Carbon"),
     ("about", "about", "960x600", "Dark", "Light", "tFiles"),
     ("accent", None, "960x600", "Dark", "Light", "Carbon", "#EC4899"),

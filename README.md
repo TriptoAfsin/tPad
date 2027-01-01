@@ -1,6 +1,8 @@
 # tPad
 
-A very fast notepad for Windows. A new tab is a new note, everything is saved as you type, and nothing leaves your PC.
+**Write it down. It's already saved.**
+
+A fast, light notepad for notes, code and quick thoughts, on Windows. Nothing leaves your PC.
 
 <img src="assets/tpad-128.png" width="72" alt="tPad icon">
 
@@ -34,7 +36,7 @@ every note you ever dumped, open or closed.
 | ![Split window](docs/screens/split.png) Split window | ![Comparing two versions](docs/screens/diff.png) Compare |
 | ![Find and replace](docs/screens/find.png) Find and replace, in Latte | ![History search](docs/screens/history.png) Search every note, in Mocha |
 | ![About](docs/screens/about.png) About, in tFiles | ![Numbers](docs/screens/numbers.png) Code with line numbers |
-| ![Settings](docs/screens/settings.png) Settings, in Nord | ![Shortcuts](docs/screens/shortcuts.png) Shortcuts (F1) |
+| ![Settings](docs/screens/settings.png) Settings, in tFiles | ![Shortcuts](docs/screens/shortcuts.png) Shortcuts (F1) |
 
 ## Your own theme
 

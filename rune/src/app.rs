@@ -33,7 +33,7 @@ pub enum MenuKind { Editor, Tab(u64), Language }
 pub struct Spelling { pub range: Range<usize>, pub word: String, pub fixes: Vec<String> }
 pub struct OpenMenu { pub at: (f32, f32), pub kind: MenuKind, pub sub: Option<&'static str>, pub link: Option<String>, pub spelling: Option<Spelling> }
 #[derive(Clone, Copy, PartialEq)]
-pub enum Panel { History, Settings, Keys, About }
+pub enum Panel { History, Settings, Editor, Notes, Types, Keys, About }
 #[derive(Clone, Copy, PartialEq)]
 pub enum Fix { Reload, KeepMine }
 pub struct Notice { pub text: String, pub fixes: Vec<(&'static str, Fix)>, pub until: Option<f64> }
@@ -64,7 +64,7 @@ pub struct App {
     /// Installed fonts, read when the font list is first opened.
     pub fonts: Vec<String>,
     pub font_list: bool,
-    pub font_q: TextEdit, pub accent_q: TextEdit,
+    pub font_q: TextEdit, pub accent_q: TextEdit, pub set_q: TextEdit, pub types: crate::assoc::State,
     pub counts: Counts, pub unspelled: HashMap<u64, (u64, Vec<Range<usize>>)>,
     /// The comparison on screen: what is on each side. Its lines are in `diff`.
     pub compare: Option<(String, String)>, pub diff: DiffState, pub column: bool,
@@ -109,7 +109,7 @@ impl App {
             themes: themes::all(&store.dir.join("themes")).0, over: None,
             store, notes: vec![], closed: vec![], active: ix.active, next: ix.next, set: ix.settings,
             menu: None, panel: None, goto: None, rename: None, notice: None, find: Find::default(), query: TextEdit::new(""), texts: HashMap::new(), hits: vec![],
-            clear_armed: false, fonts: vec![], font_list: false, font_q: TextEdit::new(""), accent_q: TextEdit::new(""), counts: Counts::default(), unspelled: HashMap::new(), compare: None, diff: DiffState::default(), column: false, counted: None, dirty: HashSet::new(), since: None, due: 0.0, writer: None,
+            clear_armed: false, fonts: vec![], font_list: false, font_q: TextEdit::new(""), accent_q: TextEdit::new(""), set_q: TextEdit::new(""), types: crate::assoc::State::Off, counts: Counts::default(), unspelled: HashMap::new(), compare: None, diff: DiffState::default(), column: false, counted: None, dirty: HashSet::new(), since: None, due: 0.0, writer: None,
             failed: Default::default(), started: false, open_first, history_changed: ix.move_history, edit: (0, 0, 0.0),
         };
         a.find.q = TextEdit::new("");
@@ -609,7 +609,21 @@ impl App {
     }
 
     // History and find
+    /// Another section of the open settings.
+    pub fn settings_page(&mut self, p: Panel) {
+        self.set_q = TextEdit::new("");
+        self.clear_armed = false;
+        self.font_list = false;
+        if p == Panel::Types { self.types = crate::assoc::state(); }
+        self.panel = Some(p);
+    }
+    /// Adds tPad to Explorer's file types, or takes it out again.
+    pub fn set_up_types(&mut self, tx: &mut Tx) {
+        if self.types == crate::assoc::State::On { crate::assoc::remove(); } else if let Err(e) = crate::assoc::add() { self.say(format!("Couldn't set up file types: {e}"), Some(tx)); }
+        self.types = crate::assoc::state();
+    }
     pub fn toggle_panel(&mut self, p: Panel, tx: &mut Tx) {
+        self.set_q = TextEdit::new("");
         self.menu = None;
         self.clear_armed = false;
         self.font_list = false;
@@ -869,7 +883,7 @@ impl App {
                 ('h', false) => self.open_find(true, tx),
                 ('f', true) | ('h', true) | ('p', false) => self.toggle_panel(Panel::History, tx),
                 ('e', true) => { self.set.shelf ^= true; self.mark(None, tx) }
-                (',', _) => self.toggle_panel(Panel::Settings, tx),
+                (',', _) => { let p = self.panel.filter(|p| *p != Panel::History).unwrap_or(Panel::Settings); self.toggle_panel(p, tx) },
                 ('b', false) if tx.text_focused() => self.wrap("**", tx),
                 ('i', false) if tx.text_focused() => self.wrap("*", tx),
                 ('k', false) if tx.text_focused() => self.link(tx),

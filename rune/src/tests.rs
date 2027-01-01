@@ -156,8 +156,8 @@ fn body(rt: &Runtime<App>) -> String { rt.state.cur().doc.text.to_string() }
     press(&mut rt, Key::Command(','), ctrl());
     run(&mut rt, 20);
     assert!(rt.state.panel == Some(Panel::Settings));
-    rt.click_by_role("radio", "Carbon"); run(&mut rt, 2);
-    assert_eq!((rt.state.set.dark.as_str(), rt.state.set.mode), ("Carbon", Mode::System));
+    rt.click_by_role("radio", "Paper"); run(&mut rt, 2);
+    assert_eq!((rt.state.set.light.as_str(), rt.state.set.dark.as_str(), rt.state.set.mode), ("Paper", "tFiles", Mode::System));
     press(&mut rt, Key::Escape, Mods::default());
     assert!(rt.state.panel.is_none());
     rt.state.finish();
@@ -340,14 +340,27 @@ fn body(rt: &Runtime<App>) -> String { rt.state.cur().doc.text.to_string() }
     rt.state.finish();
     std::fs::remove_dir_all(&d).unwrap();
 }
+#[test] fn settings_can_be_searched() {
+    let d = dir("find-setting");
+    let mut rt = start(&d, vec![]);
+    press(&mut rt, Key::Command(','), ctrl()); run(&mut rt, 20);
+    rt.state.set_q = rune::TextEdit::new("numbers");
+    let _ = rt.update(|_, _| {}); run(&mut rt, 5);
+    rt.click_by_role("button", "Line numbers"); run(&mut rt, 20);
+    assert!(rt.state.panel == Some(Panel::Editor) && rt.state.set_q.text.is_empty());
+    rt.click_by_role("switch", "Line numbers"); run(&mut rt, 5);
+    assert!(rt.state.set.numbers);
+    rt.state.finish();
+    std::fs::remove_dir_all(&d).unwrap();
+}
 #[test] fn escape_closes_every_dialog() {
     let d = dir("escape");
     let mut rt = start(&d, vec![]);
-    for name in ["Keyboard shortcuts", "About tPad"] {
+    for name in ["Shortcuts", "About"] {
         press(&mut rt, Key::Command(','), ctrl()); run(&mut rt, 20);
         assert!(rt.state.panel == Some(Panel::Settings));
-        rt.click_by_role("button", name); run(&mut rt, 20);
-        assert!(rt.state.panel == Some(if name == "About tPad" { Panel::About } else { Panel::Keys }), "{name}");
+        rt.click_by_role("tab", name); run(&mut rt, 20);
+        assert!(rt.state.panel == Some(if name == "About" { Panel::About } else { Panel::Keys }), "{name}");
         press(&mut rt, Key::Escape, Mods::default()); run(&mut rt, 20);
         assert!(rt.state.panel.is_none(), "Esc closes {name}");
     }

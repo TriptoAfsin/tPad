@@ -49,7 +49,7 @@ pub struct Settings { pub mode: Mode, pub light: String, pub dark: String, pub a
     pub beside: Option<u64>, pub beside_left: bool, pub split: f32,
     pub wrap: bool, pub numbers: bool, pub spell: bool, pub shelf: bool, pub zoom: f32, pub font: String, pub font_size: f32, pub frame: Option<Frame> }
 impl Default for Settings {
-    fn default() -> Self { Settings { mode: Mode::System, light: "Light".into(), dark: "Dark".into(), accent: String::new(), beside: None, beside_left: false, split: 0.5, wrap: true, numbers: false, spell: true, shelf: false, zoom: 1.0, font: "Cascadia Mono".into(), font_size: 14.0, frame: None } }
+    fn default() -> Self { Settings { mode: Mode::System, light: "Light".into(), dark: "tFiles".into(), accent: String::new(), beside: None, beside_left: false, split: 0.5, wrap: true, numbers: false, spell: true, shelf: false, zoom: 1.0, font: "Cascadia Mono".into(), font_size: 14.0, frame: None } }
 }
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
 #[serde(default)]

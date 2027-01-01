@@ -50,7 +50,7 @@ off when Windows has animations turned off.
 
 ## Dialogs
 
-Settings, shortcuts and About dim the page. Find and compare don't, because you need to see the text. Esc closes all of them and
+Settings dims the page. It is one panel of 900 by 600 at most: a rail of sections (208 wide, icons only when the window is narrow) beside a titled page of cards. A card is an icon, a name, one plain sentence and its control. Themes are shown as small windows wearing them, those for the current mode first. Find and compare don't, because you need to see the text. Esc closes all of them and
 puts the caret back where it was.
 
 ## Words

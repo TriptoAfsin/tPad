@@ -1,6 +1,6 @@
 # Working on tPad
 
-A notepad for Windows where a new tab is a new note. `SPEC.md` is the feature list, and every feature has an ID.
+A fast, light notepad for Windows, for notes, code and quick thoughts. `SPEC.md` is the feature list, and every feature has an ID.
 Read `DESIGN.md` before touching the interface, `VERIFY.md` before saying something works, and `SECURITY.md` before
 adding anything that reads files, opens links or talks to another program.
 
@@ -11,6 +11,7 @@ adding anything that reads files, opens links or talks to another program.
 | `rune/` | The Rust build, on the [Rune](https://github.com/anomalyco/rune) UI framework. The complete one |
 | `blood/` | The [Blood](https://blood-lang.org) build, based on NotepadBlood (MIT, see `blood/LICENSE`). Runs, with fewer features: see `README.md`. Notes are in `app/notes.blood` and `app/store.blood` |
 | `shared/themes.json` | The built-in themes, used by both builds |
+| `installer/tpad.iss`, `.github/workflows/release.yml` | The installer, and the workflow that builds and publishes a release |
 | `scripts/screens.py` | Draws every screen to `docs/screens` |
 
 Inside `rune/src`:
@@ -19,6 +20,8 @@ Inside `rune/src`:
 |---|---|
 | `app.rs` | The state and everything that changes it: notes, saving, find, compare, shortcuts (`key`) |
 | `ui.rs` | The view, a function of the state. Menus and the F1 list (`KEYS`) are here |
+| `settings.rs` | The settings dialog and its sections. A new setting also goes in `PAGES`, so the search box finds it |
+| `assoc.rs` | File types in Explorer. Its `KINDS` match the icons in `build.rs` and `scripts/icon.py` by order |
 | `store.rs` | Notes on disk, history search, settings |
 | `files.rs` | Encodings, line endings, atomic writes |
 | `textops.rs` | Pure text functions. No state, all unit tested |

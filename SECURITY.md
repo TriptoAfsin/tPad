@@ -37,3 +37,13 @@ that we know of. Run `cargo audit` in `rune/` before a release.
 
 Please don't open a public issue for a vulnerability. Use **Security › Report a vulnerability** on the GitHub page. Say
 what you did, what happened and which version. Only the newest version gets fixes.
+
+## File types
+
+Settings > File types writes to `HKEY_CURRENT_USER\Software` only, and only when you press the button or tick the box in the installer.
+Removing it, or uninstalling, deletes tPad's own entries and no one else's. tPad never makes itself the default: Windows asks you.
+
+## Releases
+
+Downloads are built by `.github/workflows/release.yml` on GitHub, which also signs a record of where they came from. Check one with
+`gh attestation verify <file> --repo TriptoAfsin/tPad`. The files have no Windows code signature yet.

@@ -1,0 +1,97 @@
+name: Release
+
+# Push a tag like v0.1.0 to test, build and publish that version.
+# Run it by hand to get the same downloads as workflow artifacts, without a release.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: rune
+      - name: Version
+        id: v
+        run: |
+          $version = (Select-String -Path rune/Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          if ($env:GITHUB_EVENT_NAME -eq "push" -and $env:GITHUB_REF_NAME -ne "v$version") { throw "The tag is $env:GITHUB_REF_NAME but rune/Cargo.toml says $version" }
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Test
+        working-directory: rune
+        run: cargo test --locked
+      - name: Build
+        working-directory: rune
+        run: cargo build --release --locked
+      - name: Installer
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc "/DAppVersion=${{ steps.v.outputs.version }}" installer\tpad.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Try the installer
+        run: |
+          $setup = (Get-Item out\*_setup.exe).FullName
+          Start-Process $setup -Wait -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
+          $app = "$env:LOCALAPPDATA\Programs\tPad"
+          $open = (Get-ItemProperty "HKCU:\Software\Classes\tPad.Text\shell\open\command").'(default)'
+          if ($open -ne "`"$app\tpad.exe`" `"%1`"") { throw "File types point at: $open" }
+          Start-Process "$app\unins000.exe" -Wait -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
+          Start-Sleep 3
+          if (Test-Path "HKCU:\Software\Classes\tPad.Text") { throw "Uninstalling left the file types behind" }
+          if (Test-Path "$app\tpad.exe") { throw "Uninstalling left the program behind" }
+      - name: Portable zip and checksums
+        run: |
+          New-Item -ItemType Directory portable | Out-Null
+          Copy-Item rune\target\release\tpad.exe, LICENSE, README.md portable
+          Compress-Archive portable\* "out\tPad_${{ steps.v.outputs.version }}_x64_portable.zip"
+          Get-ChildItem out\* | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Set-Content out\SHA256SUMS.txt
+          Get-Content out\SHA256SUMS.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tPad
+          path: out/*
+          if-no-files-found: error
+      - name: Proof that these files were built here
+        if: github.event_name == 'push'
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: out/*
+      - name: Publish
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = "${{ steps.v.outputs.version }}"
+          $all = Get-Content CHANGELOG.md -Raw
+          $own = [regex]::Match($all, "(?ms)^## $([regex]::Escape($version))\b[^\n]*\n(.*?)(?=^## |\z)").Groups[1].Value.Trim()
+          if (-not $own) { throw "CHANGELOG.md has nothing about $version" }
+          @"
+          $own
+
+          ## Downloads
+          | File | |
+          |---|---|
+          | ``tPad_${version}_x64_setup.exe`` | Installs for you only. No administrator password. |
+          | ``tPad_${version}_x64_portable.zip`` | Unzip and run. |
+
+          Windows 10 (1809) or newer. The files aren't signed yet, so Windows may say it doesn't recognise the app: choose **More info**, then **Run anyway**. Check a download with ``gh attestation verify <file> --repo $env:GITHUB_REPOSITORY``.
+          "@ | Set-Content notes.md
+          gh release create "v$version" (Get-ChildItem out\*).FullName --title "tPad $version" --notes-file notes.md --verify-tag
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

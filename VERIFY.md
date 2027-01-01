@@ -50,3 +50,9 @@ first and take the middle. Targets are in `SPEC.md`. Don't claim a speedup witho
 - [ ] Everything above
 - [ ] `cargo audit`
 - [ ] README numbers and screenshots match this build
+
+## Releasing
+
+1. Set `version` in `rune/Cargo.toml` and describe it in `CHANGELOG.md` under the same number.
+2. Run the **Release** workflow by hand: `gh workflow run release.yml`. It tests, builds, installs, uninstalls and keeps the files as artifacts.
+3. When that is green, push the tag: `git tag v0.1.0 && git push origin v0.1.0`. The workflow publishes the release.

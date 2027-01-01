@@ -1,10 +1,11 @@
 #![windows_subsystem = "windows"]
-//! tPad: a fast notepad where a new tab is a new note.
-mod app; mod files; mod fonts; mod icons; mod lang; mod store; mod textops; mod themes; mod ui;
+//! tPad: a fast, light notepad for notes, code and quick thoughts.
+mod app; mod assoc; mod files; mod fonts; mod icons; mod lang; mod store; mod textops; mod themes; mod ui;
 use rune::{AppSpec, CpuFirst, Titlebar, WindowPlacement};
 use store::Frame;
 
 fn main() {
+    if assoc::from_args(std::env::args().skip(1)) { return; }
     // A second launch hands its files to the window that's already open.
     let headless = std::env::args().any(|a| a == "--snap" || a == "--tree");
     let id = std::env::var("TPAD_HOME").map_or("tpad".into(), |h| format!("tpad-{:x}", files::hash(h.as_bytes())));
@@ -24,6 +25,7 @@ fn main() {
             ("settings", |s| s.panel = Some(app::Panel::Settings)),
             ("keys", |s| s.panel = Some(app::Panel::Keys)),
             ("about", |s| s.panel = Some(app::Panel::About)),
+            ("settings-editor", |s| s.panel = Some(app::Panel::Editor)), ("settings-types", |s| { s.types = assoc::State::On; s.panel = Some(app::Panel::Types) }), ("settings-notes", |s| s.panel = Some(app::Panel::Notes)),
             ("split", |s| { let b = s.notes[2].meta.id; s.set.beside = Some(b); s.load_all() }),
             ("diff", |s| {
                 let old = "service: web\nregion: ap-southeast-1\nreplicas: 2\n# scale later\nenv:\n  - LOG=debug\n  - PORT=80\n";

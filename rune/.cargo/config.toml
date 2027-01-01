@@ -1,0 +1,3 @@
+# The C runtime is part of tpad.exe, so a clean Windows runs it without installing anything.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -4,6 +4,8 @@ use rune::{Color, Cx, El, Family, Icon, PointerPress, ScrollSpec, Spring, TextEd
 use rune_kit::diff::{DiffMode, DiffView};
 use rune_kit::{SplitPane, Dialog, DialogMetrics, CodeEditor, IconButton, IconButtonVariant, Kit, Menu, MenuEntry, MenuItem, PaletteSeed, Placement, SegmentedControl, Switch, TextInput, syntax::{Syntax, SyntaxTheme}};
 
+#[path = "settings.rs"]
+mod settings;
 pub const BAR: f32 = 48.0;
 /// The frame showing around the page.
 const FRAME: f32 = 8.0;
@@ -63,7 +65,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let main = row().grow(1.0).w_full().min_h(0.0).child(shelf(s, &l)).child(row().grow(1.0).h_full().min_w(0.0).pl(if s.set.shelf { 0.0 } else { FRAME }).pr(FRAME).child(body));
     let mut root = col().key("root").w_full().h_full().fill(l.panel).child(title_bar(s, cx, &l)).child(main).child(status(s, &l, &mut layer))
         .on_drop_files(|s: &mut App, p, tx| for p in p { s.open_path(p, tx) });
-    match s.panel { Some(Panel::History) => root = root.child(panel(s, cx, &l)), Some(Panel::Settings) => settings(s, cx, &l, &mut layer), Some(Panel::Keys) => shortcuts(cx, &l, &mut layer), Some(Panel::About) => about(cx, &l, &mut layer), None => {} }
+    match s.panel { Some(Panel::History) => root = root.child(panel(s, cx, &l)), Some(page) => settings::dialog(s, page, cx, &l, &mut layer), None => {} }
     if s.find.open { root = root.child(find_box(s, cx, &l)); }
     if let Some(m) = &s.menu { menu(s, m, &l, &mut layer); }
     root.children(layer)
@@ -86,7 +88,7 @@ fn title_bar(s: &App, cx: &mut Cx<App>, l: &Look) -> El {
         bar = bar.child(strip).child(l.icon(&ic::PLUS, "New note", "Ctrl+T", false, |s, tx| { s.new_note("", tx); }).key("new")).child(el().key("drag").grow(1.0).h_full().window_drag());
     }
     bar.child(l.icon(&ic::HISTORY, "History", "Ctrl+Shift+F", s.panel == Some(Panel::History), |s, tx| s.toggle_panel(Panel::History, tx)).key("history"))
-        .child(l.icon(&ic::SETTINGS, "Themes and settings", "Ctrl+,", s.panel == Some(Panel::Settings), |s, tx| s.toggle_panel(Panel::Settings, tx)).key("settings"))
+        .child(l.icon(&ic::SETTINGS, "Themes and settings", "Ctrl+,", s.panel.is_some_and(|p| p != Panel::History), |s, tx| s.toggle_panel(Panel::Settings, tx)).key("settings"))
 }
 fn flip(s: &mut App, tx: &mut Tx) { s.set.shelf ^= true; s.mark_settings(tx); s.focus_editor(tx); }
 
@@ -325,32 +327,6 @@ fn history(s: &App, card: El, l: &Look) -> El {
     let n = s.closed.len();
     card.child(row().w_full().px(10.0).py(8.0).border_sides([1.0, 0.0, 0.0, 0.0], l.line).child(words(l, &if s.clear_armed { format!("Delete {n} closed note{} for good?", if n == 1 { "" } else { "s" }) } else { "Clear history".into() }, "clear", |s, tx| s.clear_history(tx))))
 }
-fn settings(s: &App, cx: &mut Cx<App>, l: &Look, layer: &mut Vec<El>) {
-    let group = |dark: bool| {
-        let want = if dark { &s.set.dark } else { &s.set.light };
-        s.themes.iter().filter(|t| t.dark() == dark).fold(row().w_full().flex_wrap().gap(6.0), |r, th| {
-            let (name, on) = (th.name.clone(), &th.name == want);
-            let dots = [&th.accent, &th.key, &th.str].into_iter().fold(row().gap(3.0), |r, h| r.child(el().size(7.0, 7.0).radius(4.0).fill(c(h))));
-            r.child(col().key(format!("theme-{}", th.name)).w(120.0).h(52.0).padding(8.0).justify_between().radius(7.0).fill(c(&th.bg)).border(if on { 2.0 } else { 1.0 }, if on { l.accent } else { l.line }).role("radio").checked(on).focusable(true).label(&th.name).press_scale(0.97)
-                .on_press(move |s: &mut App, tx: &mut Tx| s.pick_theme(name.clone(), dark, tx))
-                .child(text(th.name.clone()).font(l.k.ty.small).color(c(&th.text)).truncate()).child(dots))
-        })
-    };
-    let switch = |name: &'static str, on: bool, f: fn(&mut App)| row().w_full().h(32.0).center_y().child(l.label(name).grow(1.0)).child(Switch::new(on).label(name).hide_label().key(name).on_toggle_tx(move |s: &mut App, tx| { f(s); s.mark_settings(tx) }).build(&l.k));
-    let mode = SegmentedControl::new(&["System", "Light", "Dark"], Some(s.set.mode as usize)).key("mode").label("Mode").on_pick(|s: &mut App, i, tx| { s.set.mode = [Mode::System, Mode::Light, Mode::Dark][i]; s.mark_settings(tx) }).build(&l.k);
-    let (w, h, dark) = (cx.window_width(), cx.window_height(), cx.system_dark());
-    let windows = rgb(cx.accent());
-    let body = col().key("set").w_full().gap(10.0).child(mode)
-        .child(l.note("Light theme")).child(group(false)).child(l.note("Dark theme")).child(group(true))
-        .child(row().gap(8.0).child(words(l, "New theme (JSON)", "new-theme", move |s, tx| s.new_theme(dark, windows, tx))).child(words(l, "Open themes folder", "themes", |s, tx| { let d = s.themes_dir(); let _ = std::fs::create_dir_all(&d); if tx.reveal_path(&d).is_err() { s.say("Couldn't open the folder", Some(tx)) } })))
-        .child(l.note("Accent")).child(accent(s, windows, dark, l))
-        .child(l.note("Font")).child(font(s, l))
-        .child(switch("Word wrap", s.set.wrap, |s| s.set.wrap ^= true)).child(switch("Line numbers", s.set.numbers, |s| s.set.numbers ^= true)).child(switch("Check spelling", s.set.spell, |s| s.set.spell ^= true));
-    let foot = row().gap(8.0).child(words(l, "Keyboard shortcuts", "keys", |s, tx| s.toggle_panel(Panel::Keys, tx))).child(words(l, "About tPad", "about", |s, tx| s.toggle_panel(Panel::About, tx)));
-    Dialog::new("settings-box", "Settings").open(true).width(428f32.min(w - 24.0)).height(620f32.min(h - 24.0)).close_label("Close settings (Esc)").body_padded(true).body_scrollable(true).body_scroll_edge_fade(16.0).child(body).footer(foot)
-        .on_close_tx(|s: &mut App, tx| if s.panel == Some(Panel::Settings) { s.toggle_panel(Panel::Settings, tx) }).build(&l.k, layer);
-}
-
 fn font(s: &App, l: &Look) -> El {
     let pick = row().key("font").grow(1.0).min_w(0.0).h(30.0).px(10.0).gap(8.0).center_y().radius(6.0).border(1.0, l.line).hover_fill(l.hover).role("button").label("Font").expanded(s.font_list).focusable(true).on_press(|s: &mut App, tx: &mut Tx| s.toggle_fonts(tx))
         .child(l.label(&s.set.font).grow(1.0).min_w(0.0)).child(rune::icon(if s.font_list { &ic::UP } else { &ic::DOWN }, 14.0).color(l.muted));
@@ -384,36 +360,13 @@ fn accent(s: &App, windows: [u8; 3], dark: bool, l: &Look) -> El {
     let take = |s: &mut App, tx: &mut Tx| if let Some(h) = crate::themes::hex(&s.accent_q.text) { s.set.accent = crate::themes::show(h); s.mark_settings(tx) };
     row_of.child(field(l, &s.accent_q, "accent-q", "#hex", |s| &mut s.accent_q, take, take).w(84.0))
 }
+pub const TAGLINE: &str = "Write it down. It's already saved.";
+pub const SUBTITLE: &str = "A fast, light notepad for notes, code and quick thoughts.";
 const HOME: &str = "https://github.com/TriptoAfsin/tPad";
 /// The icon, drawn by `scripts/icon.py`.
 fn mark() -> &'static rune::Pixels {
     static MARK: std::sync::OnceLock<rune::Pixels> = std::sync::OnceLock::new();
     MARK.get_or_init(|| rune::Pixels::from_rgba(128, 128, include_bytes!("../../assets/tpad-128.rgba").to_vec()))
-}
-fn about(cx: &mut Cx<App>, l: &Look, layer: &mut Vec<El>) {
-    fn visit(s: &mut App, page: &str, tx: &mut Tx) { if tx.open_url(&format!("{HOME}{page}")).is_err() { s.say("Couldn't open your browser", Some(tx)) } }
-    let body = col().key("about").w_full().items_center().gap(4.0).pb(8.0)
-        .child(el().key("mark").size(64.0, 64.0).pixels(mark()))
-        .child(text("tPad").font(rune::TextStyle { size: 22.0, weight: 600.0, line_height: 28.0, ..l.k.ty.body }).color(l.text).pt(8.0))
-        .child(l.note(concat!("Version ", env!("CARGO_PKG_VERSION"))))
-        .child(l.label("A fast notepad where a new tab is a new note.").pt(8.0))
-        .child(l.note("Built with Rust and Rune. Free under the MIT licence."))
-        .child(row().gap(8.0).pt(14.0).child(words(l, "Source code", "source", |s, tx| visit(s, "", tx))).child(words(l, "Report a problem", "report", |s, tx| visit(s, "/issues", tx))).child(words(l, "Licence", "licence", |s, tx| visit(s, "/blob/main/LICENSE", tx))));
-    Dialog::new("about-box", "About tPad").open(true).width(400f32.min(cx.window_width() - 24.0)).height(284f32.min(cx.window_height() - 24.0)).close_label("Close (Esc)").body_padded(true).child(body)
-        .on_close_tx(|s: &mut App, tx| if s.panel == Some(Panel::About) { s.toggle_panel(Panel::About, tx) }).build(&l.k, layer);
-}
-fn shortcuts(cx: &mut Cx<App>, l: &Look, layer: &mut Vec<El>) {
-    let mut body = col().key("keys").w_full().gap(4.0);
-    for (group, rows) in KEYS {
-        body = body.child(l.note(*group).pt(8.0));
-        for (what, keys) in *rows {
-            let caps = keys.split('+').fold(row().gap(3.0), |r, k| r.child(row().h(20.0).px(6.0).center().radius(5.0).border(1.0, l.line).fill(l.panel).child(l.note(k))));
-            body = body.child(row().w_full().h(26.0).center_y().child(l.label(*what).grow(1.0).min_w(0.0)).child(caps));
-        }
-    }
-    let (w, h) = (cx.window_width(), cx.window_height());
-    Dialog::new("keys-box", "Keyboard shortcuts").open(true).width(428f32.min(w - 24.0)).height(620f32.min(h - 24.0)).close_label("Close shortcuts (Esc)").body_padded(true).body_scrollable(true).body_scroll_edge_fade(16.0).child(body)
-        .on_close_tx(|s: &mut App, tx| if s.panel == Some(Panel::Keys) { s.toggle_panel(Panel::Keys, tx) }).build(&l.k, layer);
 }
 /// Every shortcut, as F1 shows them.
 pub const KEYS: &[(&str, &[(&str, &str)])] = &[

@@ -102,7 +102,7 @@ Convert never replaces text when the input is invalid. It says what is wrong and
 | L4 | Opening a tab grows it in, closing shrinks it out and its neighbours slide over. Menus, dialogs and the view switch have short transitions |
 | L6 | A file tab with edits that Ctrl+S hasn't written shows a dot. So does a note for the moment before it is autosaved |
 | L7 | The page is a rounded card on the window's frame. The frame carries the tabs, the shelf and the status bar |
-| L8 | Settings and the shortcut list are dialogs. Find and replace is a floating dialog that lists the matches and leaves the page lit |
+| L8 | Settings is one dialog with a list of sections (Appearance, Editor, Notes, File types, Shortcuts, About) and a search box. Find and replace is a floating dialog that lists the matches and leaves the page lit |
 | L9 | Split window: two notes side by side, both editable, with a divider that drags. Ctrl+\\ or "Open beside" on a tab. Kept over a restart |
 | L10 | Every action has a key or can be reached with keys alone. F1 lists the shortcuts |
 | L11 | The icon is a notepad with the "t" from tFiles. About shows it with the version and links to the source, the issue list and the licence |
@@ -112,7 +112,7 @@ History opens from the clock icon, and a status bar sits below. Reference: `docs
 
 ## Later, not v1
 
-Global hotkey and tray, Markdown preview, "Edit with tPad" in Explorer, installer, auto-update.
+Global hotkey and tray, Markdown preview, auto-update.
 
 ## Never
 

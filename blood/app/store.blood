@@ -30,7 +30,7 @@ struct Frame { at: Vec<i64> = [], size: Vec<i64> = [], scale: f64 = 1.0, max: bo
 struct Settings {
     mode: str = "System"
     light: str = "Light"
-    dark: str = "Dark"
+    dark: str = "tFiles"
     wrap: bool = true
     numbers: bool = false
     spell: bool = true
