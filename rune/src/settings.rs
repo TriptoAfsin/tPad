@@ -3,8 +3,8 @@ use super::*;
 
 /// A section, its name and picture, and what the search box finds in it.
 const PAGES: [(Panel, &str, &Icon, &[&str]); 6] = [
-    (Panel::Settings, "Appearance", &ic::SUN, &["Mode: System, Light or Dark", "Light theme", "Dark theme", "Accent colour", "New theme (JSON)", "Themes folder", "Tabs or shelf", "Interface size", "Menu bar", "Status bar", "File size", "File path"]),
-    (Panel::Editor, "Editor", &ic::CASE, &["Font", "Text size", "Zoom", "Word wrap", "Line numbers", "Check spelling", "Scrolling"]),
+    (Panel::Settings, "Appearance", &ic::SUN, &["Mode: System, Light or Dark", "Light theme", "Dark theme", "Accent colour", "New theme (JSON)", "Themes folder", "Tabs or shelf", "Interface size", "Menu bar"]),
+    (Panel::Editor, "Editor", &ic::CASE, &["Font", "Text size", "Zoom", "Word wrap", "Line numbers", "Check spelling", "Status bar", "File size", "File path", "Scrolling"]),
     (Panel::Notes, "Notes", &ic::NOTE, &["Where notes are saved", "Notes folder", "Clear history", "Reopen closed notes"]),
     (Panel::Types, "File types", &ic::FOLDER, &["Open files with tPad", "Open with", "Default app for text files", "File icons"]),
     (Panel::Keys, "Shortcuts", &ic::KEYS, &["Keyboard shortcuts"]),
@@ -87,7 +87,6 @@ fn appearance(s: &App, cx: &mut Cx<App>, l: &Look) -> El {
             .into_iter().chain((!os::MAC).then(|| toggle(l, &ic::MENUBAR, "Menu bar", "File, Edit, View and Help in a row above the tabs.", s.set.menu_bar, |s| s.set.menu_bar ^= true)))))
         .child(section(l, "Accent", [accent(s, windows, dark, l)]))
         .child(first).child(second)
-        .child(section(l, "Status bar", [l.note("What the bar at the bottom shows. Turn everything off and the bar goes too.").wrap(), parts(s, l)]))
         .child(section(l, "Your own themes", [l.note("A theme is a small JSON file. It changes the window as soon as you save it.").wrap(), own]))
 }
 fn editor(s: &App, l: &Look) -> El {
@@ -98,6 +97,7 @@ fn editor(s: &App, l: &Look) -> El {
             toggle(l, &ic::JOIN, "Word wrap", "Long lines continue on the next row.", s.set.wrap, |s| s.set.wrap ^= true),
             toggle(l, &ic::SORT, "Line numbers", "Shown beside each line.", s.set.numbers, |s| s.set.numbers ^= true),
             toggle(l, &ic::SPELL, "Check spelling", if os::WINDOWS { "Uses the languages installed in Windows. Nothing is sent anywhere." } else { "Uses the dictionaries on this computer. Nothing is sent anywhere." }, s.set.spell, |s| s.set.spell ^= true)]))
+        .child(section(l, "Status bar", [l.note("What the bar at the bottom shows. Turn everything off and the bar goes too.").wrap(), parts(s, l)]))
         .child(section(l, "Scrolling", [
             toggle(l, &ic::SPEED, "Speed up on long scrolls", "Keep the wheel turning and each notch goes further, up to four times.", s.set.speed_up, |s| s.set.speed_up ^= true)].into_iter()
             // Linux pastes with the middle button, and Macs leave it alone.
