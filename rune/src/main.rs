@@ -44,6 +44,8 @@ fn main() {
     let mut app = rune::App::new(spec).titlebar(Titlebar::new(ui::BAR))
         // Drawn on the processor: as quick as the graphics card here, for a third of the memory.
         .cpu_first(CpuFirst::Only)
+        // Starts moving at once on a notch instead of easing in.
+        .wheel_curve(rune::WheelCurve::FastStart)
         .on_placement(|s: &mut app::App, p, tx| {
             if p.minimized || p.full_screen { return false; }
             let (at, size) = p.restore.filter(|_| p.maximized).unwrap_or((p.position, p.content_size));

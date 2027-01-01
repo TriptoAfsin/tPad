@@ -1,7 +1,7 @@
 namespace notepad
 
 // Notes on disk, in the same layout as the Rune build: one plain text file per note,
-// plus index.json with the tabs, the closed notes and the settings.
+// index.json with the tabs and the settings, and history.json with the closed notes, written only when that list changes.
 
 @derive(std.Json, Eq)
 struct Meta {
@@ -31,9 +31,12 @@ struct Settings {
     mode: str = "System"
     light: str = "Light"
     dark: str = "tFiles"
+    // Empty for the theme's own, "windows", or a colour like "#14B8A6".
+    accent: str = ""
     wrap: bool = true
     numbers: bool = false
     spell: bool = true
+    speed_up: bool = true
     shelf: bool = false
     zoom: f64 = 1.0
     font: str = "Cascadia Mono"
@@ -43,6 +46,9 @@ struct Settings {
 @derive(std.Json)
 struct Index { next: u64 = 1, active: u64 = 0, notes: Vec<Meta> = [], settings: Settings = Settings {} }
 
+/// What `load_index` found. `move_history` asks for history.json to be written again.
+struct Stored { index: Index, move_history: bool }
+
 fn now_seconds() -> u64 needs { std.sys.Clock } { std.num.max(0i64, std.time.wall_ns() / 1000000000).to_u64() }
 
 fn note_file(dir: str, id: u64) -> str { "$dir\\notes\\$id.txt" }
@@ -50,33 +56,43 @@ fn note_file(dir: str, id: u64) -> str { "$dir\\notes\\$id.txt" }
 fn read_index(path: str) -> Index needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     std.json.decode<Index>(std.sys.Fs.read_text(path)?)?
 }
-/// Read the index, or its last good copy, then add any note file the index doesn't know.
-fn load_index(dir: str) -> Index needs { std.sys.Fs } {
+fn read_history(path: str) -> Vec<Meta> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    std.json.decode<Vec<Meta>>(std.sys.Fs.read_text(path)?)?
+}
+/// Read the index and the history, or their last good copies, then add any note file neither of them knows.
+fn load_index(dir: str) -> Stored needs { std.sys.Fs } {
     let first: Option<Index> = try read_index("$dir\\index.json")
     let found = if move first is .Some(ix) { ix } else {
         let second: Option<Index> = try read_index("$dir\\index.bak")
         if move second is .Some(ix) { ix } else { Index {} }
     }
     let known = Set.new<u64>()
-    for m in found.notes { let _ = known.insert(m.id) }
+    // The closed notes used to be in the index.
+    let moved = false
+    for m in found.notes { let _ = known.insert(m.id); if m.closed.is_some() { moved = true } }
+    let past: Option<Vec<Meta>> = try read_history("$dir\\history.json")
+    if past.is_none() { past = try read_history("$dir\\history.bak") }
+    // Without a readable history its notes still turn up below. They stay closed, or every one would become a tab.
+    let lost = past.is_none() && ((try std.sys.Fs.exists("$dir\\history.json")).ok() ?? false)
+    if move past is .Some(old) { for m in old { if known.insert(m.id) { found.notes.push(m.clone()) } } }
     let files = (try std.sys.Fs.list("$dir\\notes")).ok() ?? Vec.new<std.sys.DirEntry>()
     for f in files {
         if !f.name.ends_with(".txt") { continue }
         let id = (try std.text.parse_u64(f.name[0..f.name.len() - 4].clone())).ok() ?? 0
         if id == 0 || known.contains(id) { continue }
         let text: Option<str> = try std.sys.Fs.read_text(note_file(dir, id))
-        found.notes.push(Meta { id: id, title: first_line(text ?? "") })
+        found.notes.push(Meta { id: id, title: first_line(text ?? ""), closed: if lost { .Some(0u64) } else { .None } })
     }
     for m in found.notes { if m.id >= found.next { found.next = m.id + 1 } }
     found.settings.zoom = std.num.clamp(found.settings.zoom, 0.5, 3.0)
     found.settings.font_size = std.num.clamp(found.settings.font_size, 9.0, 32.0)
-    found
+    Stored { index: move found, move_history: moved || lost }
 }
-fn save_index(dir: str, json: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let path = "$dir\\index.json"
+fn save_list(dir: str, name: str, json: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "$dir\\$name.json"
     if std.sys.Fs.exists(path)? {
         let old = (try std.sys.Fs.read(path)).ok() ?? Vec.new<u8>()
-        if !old.is_empty() { let _ = try std.sys.Fs.write("$dir\\index.bak", old) }
+        if !old.is_empty() { let _ = try std.sys.Fs.write("$dir\\$name.bak", old) }
     }
     std.sys.Fs.write_atomic(path, json)?
 }
@@ -179,11 +195,11 @@ test "the index survives damage and keeps its layout" {
         std.sys.Fs.make_dir_all("$dir\\notes")?
         std.sys.Fs.write_atomic(note_file(dir, 7), "# Keep me\nbody")?
         std.sys.Fs.write_atomic("$dir\\index.json", "{broken")?
-        let ix = load_index(dir)
+        let ix = load_index(dir).index
         assert ix.notes.len() == 1 && ix.notes[0].title == "Keep me" && ix.next == 8
-        save_index(dir, std.json.encode(ix))?
-        save_index(dir, std.json.encode(ix))?
+        save_list(dir, "index", std.json.encode(ix))?
+        save_list(dir, "index", std.json.encode(ix))?
         std.sys.Fs.write_atomic("$dir\\index.json", "")?
-        assert load_index(dir).notes[0].title == "Keep me"
+        assert load_index(dir).index.notes[0].title == "Keep me"
     }
 }

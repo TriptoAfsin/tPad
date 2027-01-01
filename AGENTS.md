@@ -9,7 +9,7 @@ adding anything that reads files, opens links or talks to another program.
 | Path | What it is |
 |---|---|
 | `rune/` | The Rust build, on the [Rune](https://github.com/anomalyco/rune) UI framework. The complete one |
-| `blood/` | The [Blood](https://blood-lang.org) build, based on NotepadBlood (MIT, see `blood/LICENSE`). Runs, with fewer features: see `README.md`. Notes are in `app/notes.blood` and `app/store.blood` |
+| `blood/` | The [Blood](https://blood-lang.org) build, based on NotepadBlood (MIT, see `blood/LICENSE`). Same look, fewer features: see `README.md`. Notes are in `app/notes.blood` and `app/store.blood`, commands in `app/actions.blood`, the window in `native/chrome.h`, `menu.h`, `sheet.h` and `bar.h`. Run `python scripts/skin.py` after changing `shared/themes.json` or `rune/src/icons.rs` |
 | `shared/themes.json` | The built-in themes, used by both builds |
 | `installer/tpad.iss`, `.github/workflows/release.yml` | The installer, and the workflow that builds and publishes a release |
 | `scripts/screens.py` | Draws every screen to `docs/screens` |

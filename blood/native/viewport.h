@@ -14,7 +14,8 @@ enum NpStyleKind {
     NP_STYLE_NUMBER  = 3,
     NP_STYLE_COMMENT = 4,
     NP_STYLE_KEY     = 5,
-    NP_STYLE_COUNT   = 6
+    NP_STYLE_HEADING = 6,
+    NP_STYLE_COUNT   = 7
 };
 
 typedef struct NpStyleSpan {
@@ -247,6 +248,11 @@ int np_vp_set_line_extras(NpViewport *vp, uint64_t line_index, int is_current_li
                           const NpHighlightSpan *highlights, uint32_t highlight_count);
 int np_vp_set_line_guides_fold(NpViewport *vp, uint64_t line_index, uint32_t indent_guides, int32_t fold_marker);
 void np_vp_set_completions(NpViewport *vp, const wchar_t *joined_items, uint32_t len, int32_t selected_idx);
+void np_vp_set_skin(const void *skin);
+void np_vp_set_smooth(NpViewport *vp, int smooth);
+void np_vp_set_speed_up(NpViewport *vp, int on);
+float np_vp_line_px(const NpViewport *vp);
+int np_vp_gliding(const NpViewport *vp);
 int np_vp_take_sync(NpViewport *vp);
 void np_vp_set_hosted(NpViewport *vp, int hosted);
 

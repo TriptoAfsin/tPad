@@ -47,9 +47,9 @@ pub struct Frame { pub at: (i32, i32), pub size: (u32, u32), pub scale: f64, pub
 pub struct Settings { pub mode: Mode, pub light: String, pub dark: String, pub accent: String,
     /// The note shown beside the active one, whether it is on the left, and the left pane's share.
     pub beside: Option<u64>, pub beside_left: bool, pub split: f32,
-    pub wrap: bool, pub numbers: bool, pub spell: bool, pub shelf: bool, pub zoom: f32, pub font: String, pub font_size: f32, pub frame: Option<Frame> }
+    pub wrap: bool, pub numbers: bool, pub spell: bool, pub speed_up: bool, pub shelf: bool, pub zoom: f32, pub font: String, pub font_size: f32, pub frame: Option<Frame> }
 impl Default for Settings {
-    fn default() -> Self { Settings { mode: Mode::System, light: "Light".into(), dark: "tFiles".into(), accent: String::new(), beside: None, beside_left: false, split: 0.5, wrap: true, numbers: false, spell: true, shelf: false, zoom: 1.0, font: "Cascadia Mono".into(), font_size: 14.0, frame: None } }
+    fn default() -> Self { Settings { mode: Mode::System, light: "Light".into(), dark: "tFiles".into(), accent: String::new(), beside: None, beside_left: false, split: 0.5, wrap: true, numbers: false, spell: true, speed_up: true, shelf: false, zoom: 1.0, font: "Cascadia Mono".into(), font_size: 14.0, frame: None } }
 }
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
 #[serde(default)]

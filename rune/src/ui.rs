@@ -2,7 +2,7 @@
 use crate::{app::*, icons as ic, lang, store::{self, Mode}, textops as t, themes::Theme};
 use rune::{Color, Cx, El, Family, Icon, PointerPress, ScrollSpec, Spring, TextEdit, TextHighlight, TextStyle, Transition, Tx, col, el, row, text};
 use rune_kit::diff::{DiffMode, DiffView};
-use rune_kit::{SplitPane, Dialog, DialogMetrics, CodeEditor, IconButton, IconButtonVariant, Kit, Menu, MenuEntry, MenuItem, PaletteSeed, Placement, SegmentedControl, Switch, TextInput, syntax::{Syntax, SyntaxTheme}};
+use rune_kit::{ScrollBar, SplitPane, Dialog, DialogMetrics, CodeEditor, IconButton, IconButtonVariant, Kit, Menu, MenuEntry, MenuItem, PaletteSeed, Placement, SegmentedControl, Switch, TextInput, syntax::{Syntax, SyntaxTheme}};
 
 #[path = "settings.rs"]
 mod settings;
@@ -201,13 +201,25 @@ fn editor(s: &App, n: &Note, l: &Look) -> El {
         .on_edit(move |s: &mut App| s.doc(id)).on_change(move |s: &mut App, tx| { s.front(id, tx); s.changed(tx) }).on_key(move |s: &mut App, e, tx| { s.front(id, tx); s.editor_key(e, tx) })
         .on_input_paste(|s: &mut App, c, _| { s.guess(c.text()); false })
         .plain().style(style).padding(20.0, 14.0).line_numbers(s.set.numbers).wrap(s.set.wrap).tab_width(4).auto_indent(true).highlight_active_line(s.set.numbers).highlight_matching_brackets(!n.prose())
-        .caret_color(l.accent).selection_color(l.sel).spellcheck(s.set.spell && n.prose()).text_highlights(marks).scroll_bar(true)
+        .caret_color(l.accent).selection_color(l.sel).spellcheck(s.set.spell && n.prose()).text_highlights(marks).internal_scroll(false)
         .placeholder("Type or paste anything. It's saved as you go.")
         .without_field_menu().on_secondary_press(move |s: &mut App, p, tx| { s.front(id, tx); s.open_menu((p.x, p.y), MenuKind::Editor) }).build(&k);
     let e = tune(e, s.unspelled.get(&id).map_or(&[], |u| &u.1), s.set.wrap && !s.set.numbers);
-    col().key("paper").grow(1.0).w_full().min_h(0.0).py(4.0).px(1.0).child(e.grow(1.0).w_full().min_h(0.0))
-        .on_wheel(|s: &mut App, e, tx| { if !e.mods.ctrl { return false; } s.zoom(if e.dy > 0.0 { 0.1 } else { -0.1 }, tx); true })
+    // The page does the scrolling: the kit's editor only does so at a fixed height.
+    let page = col().key(page_key(id)).grow(1.0).w_full().min_h(0.0);
+    let page = if s.set.wrap { page.scroll(ScrollSpec::default()) } else { page.scroll_xy() };
+    col().key("paper").grow(1.0).w_full().min_h(0.0).py(4.0).px(1.0).child(page.child(e.grow(1.0).w_full()).scroll_bar(&k).grow(1.0).w_full().min_h(0.0))
+        .on_wheel(move |s: &mut App, mut e, tx| {
+            if e.mods.ctrl { s.zoom(if e.dy > 0.0 { 0.1 } else { -0.1 }, tx); return true; }
+            if !e.notch || e.precise || e.mods.shift || e.dy == 0.0 || !s.set.speed_up { return false; }
+            // Every notch goes this way: after one is passed on untouched, the rest of the turn no longer comes here.
+            e.dy *= s.wheel.turn(e.dy > 0.0, std::time::Instant::now());
+            tx.forward_wheel_event_to(page_key(id), e);
+            false
+        })
 }
+/// The name of the scroll area a note is shown in.
+pub fn page_key(id: u64) -> String { format!("page-{id}") }
 /// What the kit's editor has no setting for goes on the text field inside it: words the spelling check
 /// leaves alone, and wrapping a word that is longer than the line, such as a pasted token. Not with line
 /// numbers on: their column doesn't know about those extra rows and would count wrong.

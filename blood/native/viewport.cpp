@@ -16,6 +16,7 @@
 #include <wchar.h>
 
 #include "viewport.h"
+#include "skin_data.h"
 
 #ifndef D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT
 #define D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT ((D2D1_DRAW_TEXT_OPTIONS)0x00000004)
@@ -55,51 +56,35 @@ static D2D1_COLOR_F rgb_f(uint32_t hex, float a) {
     return c;
 }
 
-static VpPalette vp_palette(int dark) {
+// A theme number, or 100 and up for the theme with its own accent that np_vp_set_skin passed last.
+static Skin vp_own_skin;
+static Skin vp_skin(int code) { return code >= 100 ? vp_own_skin : skins[code >= 0 && code < SkinCount ? code : 0]; }
+void np_vp_set_skin(const void *skin) { vp_own_skin = *(const Skin *)skin; }
+
+static VpPalette vp_palette(int code) {
+    Skin s = vp_skin(code);
     VpPalette p;
-    if (!dark) {
-        p.page = rgb_f(0xffffff, 1.0f);
-        p.styles[NP_STYLE_PLAIN]   = rgb_f(0x181a1f, 1.0f);
-        p.styles[NP_STYLE_KEYWORD] = rgb_f(0x7435b5, 1.0f);
-        p.styles[NP_STYLE_STRING]  = rgb_f(0xa53913, 1.0f);
-        p.styles[NP_STYLE_NUMBER]  = rgb_f(0x0657bb, 1.0f);
-        p.styles[NP_STYLE_COMMENT] = rgb_f(0x257044, 1.0f);
-        p.styles[NP_STYLE_KEY]     = rgb_f(0x006877, 1.0f);
-        p.selection = rgb_f(0x2563eb, 0.25f);
-        p.caret     = rgb_f(0x181a1f, 1.0f);
-        p.gutter_bg = rgb_f(0xf8f9fa, 1.0f);
-        p.gutter_ink = rgb_f(0x6b7280, 1.0f);
-        p.current_line = rgb_f(0x2563eb, 0.06f);
-        p.bracket_bg = rgb_f(0x2563eb, 0.18f);
-        p.match_bg = rgb_f(0xf59e0b, 0.30f);
-        p.active_match_bg = rgb_f(0xf97316, 0.55f);
-        p.indent_guide = rgb_f(0x181a1f, 0.12f);
-        p.fold_badge_bg = rgb_f(0x2563eb, 0.14f);
-        p.popup_bg = rgb_f(0xf8f9fa, 1.0f);
-        p.popup_border = rgb_f(0x9ca3af, 1.0f);
-        p.popup_sel_bg = rgb_f(0x2563eb, 0.22f);
-    } else {
-        p.page = rgb_f(0x181a1f, 1.0f);
-        p.styles[NP_STYLE_PLAIN]   = rgb_f(0xeceff4, 1.0f);
-        p.styles[NP_STYLE_KEYWORD] = rgb_f(0xd2a4ff, 1.0f);
-        p.styles[NP_STYLE_STRING]  = rgb_f(0xffb597, 1.0f);
-        p.styles[NP_STYLE_NUMBER]  = rgb_f(0x87c1ff, 1.0f);
-        p.styles[NP_STYLE_COMMENT] = rgb_f(0x96cb94, 1.0f);
-        p.styles[NP_STYLE_KEY]     = rgb_f(0x67dbda, 1.0f);
-        p.selection = rgb_f(0x60a5fa, 0.33f);
-        p.caret     = rgb_f(0xeceff4, 1.0f);
-        p.gutter_bg = rgb_f(0x1f2229, 1.0f);
-        p.gutter_ink = rgb_f(0x8b95a5, 1.0f);
-        p.current_line = rgb_f(0x60a5fa, 0.09f);
-        p.bracket_bg = rgb_f(0x60a5fa, 0.28f);
-        p.match_bg = rgb_f(0xfbbf24, 0.28f);
-        p.active_match_bg = rgb_f(0xfb923c, 0.52f);
-        p.indent_guide = rgb_f(0xeceff4, 0.14f);
-        p.fold_badge_bg = rgb_f(0x60a5fa, 0.22f);
-        p.popup_bg = rgb_f(0x232731, 1.0f);
-        p.popup_border = rgb_f(0x4b5563, 1.0f);
-        p.popup_sel_bg = rgb_f(0x60a5fa, 0.30f);
-    }
+    p.page = rgb_f(s.bg, 1.0f);
+    p.styles[NP_STYLE_PLAIN]   = rgb_f(s.text, 1.0f);
+    p.styles[NP_STYLE_KEYWORD] = rgb_f(s.key, 1.0f);
+    p.styles[NP_STYLE_STRING]  = rgb_f(s.str_, 1.0f);
+    p.styles[NP_STYLE_NUMBER]  = rgb_f(s.num, 1.0f);
+    p.styles[NP_STYLE_COMMENT] = rgb_f(s.com, 1.0f);
+    p.styles[NP_STYLE_KEY]     = rgb_f(s.head, 1.0f);
+    p.styles[NP_STYLE_HEADING] = rgb_f(s.head, 1.0f);
+    p.selection = rgb_f(s.sel, 1.0f);
+    p.caret     = rgb_f(s.accent, 1.0f);
+    p.gutter_bg = rgb_f(s.bg, 1.0f);
+    p.gutter_ink = rgb_f(s.faint, 1.0f);
+    p.current_line = rgb_f(s.accent, 0.0f);
+    p.bracket_bg = rgb_f(s.accent, 0.25f);
+    p.match_bg = rgb_f(s.accent, 0.28f);
+    p.active_match_bg = rgb_f(s.accent, 0.5f);
+    p.indent_guide = rgb_f(s.line, 1.0f);
+    p.fold_badge_bg = rgb_f(s.accent, 0.18f);
+    p.popup_bg = rgb_f(s.raised, 1.0f);
+    p.popup_border = rgb_f(s.line, 1.0f);
+    p.popup_sel_bg = rgb_f(s.hover, 1.0f);
     return p;
 }
 
@@ -302,6 +287,16 @@ struct NpViewport {
     int engine_hosted;
     int needs_sync;
     float pending_wheel_dip;
+    int smooth;
+    float glide_ms;
+    // The wheel's turn so far, which makes a long scroll speed up.
+    int speed_up, run_up;
+    uint32_t run_notches, run_at;
+    // Scrolling with the middle button: where it went down, where the pointer is, and whether it was dragged.
+    int pan, pan_held, pan_dragged;
+    POINT pan_from, pan_to;
+    float pan_rest;
+    uint64_t glide_at;
     float pending_horizontal;
     uint64_t ready_revision, painted_revision, paint_count, scroll_paints;
     uint64_t painted_top, painted_base;
@@ -603,8 +598,19 @@ static int rebuild_text_format(NpViewport *vp) {
     vp->format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
     vp->format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
 
-    // Measure baseline single-line metrics for empty lines and scroll steps.
+    // Every row is 1.6 times the text size, as in the Rust build, with the text in its middle.
     IDWriteTextLayout *sample = NULL;
+    if (SUCCEEDED(vp->dwrite->CreateTextLayout(L"M", 1, vp->format, 1000.0f, 1000.0f, &sample)) && sample) {
+        DWRITE_LINE_METRICS line;
+        UINT32 n = 0;
+        float row = roundf(dip * 1.6f);
+        if (SUCCEEDED(sample->GetLineMetrics(&line, 1, &n)) && n == 1 && row > line.height)
+            vp->format->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, row, line.baseline + (row - line.height) / 2.0f);
+        sample->Release();
+    }
+
+    // Measure baseline single-line metrics for empty lines and scroll steps.
+    sample = NULL;
     if (SUCCEEDED(vp->dwrite->CreateTextLayout(L"M", 1, vp->format, 1000.0f, 1000.0f, &sample)) && sample) {
         DWRITE_TEXT_METRICS m;
         if (SUCCEEDED(sample->GetMetrics(&m))) {
@@ -1561,6 +1567,32 @@ static void vp_handle_mouse_click(NpViewport *vp, HWND hwnd, LPARAM lp, int is_d
     }
 }
 
+// How many times further than usual this notch goes: the first nine are plain, then each adds a little.
+static float wheel_run(NpViewport *vp, int up) {
+    uint32_t now = GetTickCount();
+    vp->run_notches = vp->run_up == up && now - vp->run_at < 220 ? vp->run_notches + 1 : 0;
+    vp->run_at = now;
+    vp->run_up = up;
+    return vp->run_notches <= 8 ? 1.0f : fminf(4.0f, 1.0f + (float)(vp->run_notches - 8) * 0.15f);
+}
+// Points a second while the middle button scrolls: nothing close to where it went down, then faster with distance.
+static float pan_speed(const NpViewport *vp) {
+    if (!vp->pan) return 0.0f;
+    float d = (float)(vp->pan_to.y - vp->pan_from.y) * 96.0f / (vp->dpi >= 48 ? (float)vp->dpi : 96.0f);
+    float out = fabsf(d) - 12.0f;
+    return out <= 0.0f ? 0.0f : copysignf(6.0f * out + 0.055f * out * out, d);
+}
+// Windows' own cursors for this, which have no names in its headers.
+static HCURSOR pan_cursor(const NpViewport *vp) {
+    float v = pan_speed(vp);
+    return LoadCursorW(NULL, MAKEINTRESOURCEW(v == 0.0f ? 32652 : v < 0.0f ? 32655 : 32656));
+}
+static void pan_end(NpViewport *vp) {
+    vp->pan = vp->pan_held = vp->pan_dragged = 0;
+    ReleaseCapture();
+    SetCursor(LoadCursorW(NULL, IDC_IBEAM));
+}
+
 static LRESULT CALLBACK vp_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     NpViewport *vp = (NpViewport *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
     switch (msg) {
@@ -1594,6 +1626,7 @@ static LRESULT CALLBACK vp_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         break;
     case WM_KEYDOWN:
+        if (vp && vp->pan) { pan_end(vp); if (wp == VK_ESCAPE) return 0; }
         if (vp) {
             uint32_t mods = vp_current_modifiers();
             int ctrl = (mods & NP_MOD_CTRL) != 0;
@@ -1688,13 +1721,47 @@ static LRESULT CALLBACK vp_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             vp_emit_input(vp, &ev);
         }
         return 0;
+    case WM_MBUTTONDOWN:
+        if (vp && vp->engine_hosted) {
+            if (vp->pan) { pan_end(vp); return 0; }
+            vp->pan = vp->pan_held = 1;
+            vp->pan_dragged = 0;
+            vp->pan_rest = 0;
+            vp->pan_from = vp->pan_to = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+            SetCapture(hwnd);
+            SetCursor(pan_cursor(vp));
+        }
+        return 0;
+    case WM_MBUTTONUP:
+        if (vp && vp->pan) {
+            vp->pan_held = 0;
+            if (vp->pan_dragged) pan_end(vp);
+        }
+        return 0;
+    case WM_KILLFOCUS:
+        if (vp && vp->pan) pan_end(vp);
+        break;
+    case WM_RBUTTONDOWN:
+        if (vp && vp->pan) { pan_end(vp); vp->pan_dragged = 2; return 0; }
+        break;
+    case WM_RBUTTONUP:
+        // The click that ended the scrolling opens no menu.
+        if (vp && vp->pan_dragged == 2) { vp->pan_dragged = 0; return 0; }
+        break;
     case WM_LBUTTONDOWN:
+        if (vp && vp->pan) { pan_end(vp); return 0; }
         if (vp) vp_handle_mouse_click(vp, hwnd, lp, 0);
         return 0;
     case WM_LBUTTONDBLCLK:
         if (vp) vp_handle_mouse_click(vp, hwnd, lp, 1);
         return 0;
     case WM_MOUSEMOVE:
+        if (vp && vp->pan) {
+            vp->pan_to = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+            if (vp->pan_held && pan_speed(vp) != 0.0f) vp->pan_dragged = 1;
+            SetCursor(pan_cursor(vp));
+            return 0;
+        }
         if (vp && vp->mouse_dragging) {
             int x_px = GET_X_LPARAM(lp);
             int y_px = GET_Y_LPARAM(lp);
@@ -1718,7 +1785,7 @@ static LRESULT CALLBACK vp_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_CAPTURECHANGED:
-        if (vp) vp->mouse_dragging = 0;
+        if (vp) vp->mouse_dragging = vp->pan = vp->pan_held = 0;
         return 0;
     case WM_IME_STARTCOMPOSITION:
         if (vp) {
@@ -1833,10 +1900,19 @@ static LRESULT CALLBACK vp_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_MOUSEWHEEL:
+        if (vp && (GET_KEYSTATE_WPARAM(wp) & MK_CONTROL)) {
+            PostMessageW(GetParent(hwnd), WM_COMMAND, GET_WHEEL_DELTA_WPARAM(wp) > 0 ? 30 : 31, 0);
+            return 0;
+        }
         if (vp) {
             int delta = GET_WHEEL_DELTA_WPARAM(wp);
             float step = -(float)delta / (float)WHEEL_DELTA * vp->base_line_height_dip * 3.0f;
+            if (vp->speed_up && abs(delta) >= WHEEL_DELTA) step *= wheel_run(vp, delta > 0);
+            // Turning back at once beats finishing the old movement first.
+            if (vp->pending_wheel_dip * step < 0.0f) vp->pending_wheel_dip = 0.0f;
             vp->pending_wheel_dip += step;
+            // A wheel click glides. A touchpad already sends small steps of its own.
+            vp->glide_ms = abs(delta) >= WHEEL_DELTA ? 55.0f : 16.0f;
             if (vp->engine_hosted) {
                 vp->needs_sync = 1;
                 PostMessageW(hwnd, WM_NULL, 0, 0);
@@ -1880,7 +1956,8 @@ static LRESULT CALLBACK vp_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (vp) {
             if (vp->engine_hosted && vp->active_count == 0) {
                 // Paint theme background with GDI before first frame is pushed (avoids D2D init before ShowWindow).
-                COLORREF bg = vp->dark_theme ? RGB(0x18, 0x1a, 0x1f) : RGB(0xff, 0xff, 0xff);
+                uint32_t page = vp_skin(vp->dark_theme).bg;
+                COLORREF bg = RGB(page >> 16, page >> 8, page);
                 HBRUSH br = CreateSolidBrush(bg);
                 if (br) { FillRect(hdc, &ps.rcPaint, br); DeleteObject(br); }
             } else {
@@ -2023,7 +2100,6 @@ void np_vp_set_style(NpViewport *vp, const wchar_t *font_face, float font_points
     if (zoom_pct < 50) zoom_pct = 50;
     if (zoom_pct > 300) zoom_pct = 300;
     if (dpi < 48) dpi = 96;
-    dark_theme = dark_theme ? 1 : 0;
     word_wrap = word_wrap ? 1 : 0;
 
     int dpi_changed = (vp->dpi != dpi);
@@ -3386,10 +3462,37 @@ int np_vp_take_sync(NpViewport *vp) {
     return 1;
 }
 
+void np_vp_set_smooth(NpViewport *vp, int smooth) { if (vp) vp->smooth = smooth; }
+int np_vp_gliding(const NpViewport *vp) {
+    float scale = vp && vp->dpi >= 48 ? (float)vp->dpi / 96.0f : 1.0f;
+    return vp && ((vp->smooth && fabsf(vp->pending_wheel_dip) * scale >= 1.0f) || pan_speed(vp) != 0.0f);
+}
+void np_vp_set_speed_up(NpViewport *vp, int on) { if (vp) vp->speed_up = on; }
+float np_vp_line_px(const NpViewport *vp) { return vp ? vp->base_line_height_dip * (vp->dpi >= 48 ? (float)vp->dpi : 96.0f) / 96.0f : 0.0f; }
+// The part of the wheel's movement that belongs to this frame: most of it early, then slowing down.
 float np_vp_take_wheel_ffi(uint64_t handle) {
     NpViewport *vp = (NpViewport *)(uintptr_t)handle;
     if (!vp) return 0.0f;
-    return take_whole_pixels(vp, &vp->pending_wheel_dip);
+    if (!vp->smooth && !vp->pan) return take_whole_pixels(vp, &vp->pending_wheel_dip);
+    float scale = (vp->dpi >= 48 ? (float)vp->dpi : 96.0f) / 96.0f;
+    uint64_t now = vp_qpc_now();
+    float ms = vp->glide_at ? (float)vp_qpc_us(vp->glide_at, now) / 1000.0f : 8.0f;
+    if (ms > 34.0f || ms <= 0.0f) ms = 8.0f;
+    vp->glide_at = now;
+    float pan = pan_speed(vp);
+    if (pan != 0.0f) {
+        vp->pending_wheel_dip = 0.0f;
+        vp->pan_rest += pan * ms / 1000.0f;
+        vp->needs_sync = 1;
+        return take_whole_pixels(vp, &vp->pan_rest);
+    }
+    if (vp->glide_ms <= 0.0f) vp->glide_ms = 55.0f;
+    float part = vp->pending_wheel_dip * (1.0f - expf(-ms / vp->glide_ms)) * scale;
+    float whole = part > 0.0f ? ceilf(part) : floorf(part);
+    if (fabsf(whole) > fabsf(vp->pending_wheel_dip * scale)) whole = truncf(vp->pending_wheel_dip * scale);
+    vp->pending_wheel_dip -= whole / scale;
+    if (np_vp_gliding(vp)) vp->needs_sync = 1;
+    return whole / scale;
 }
 
 void np_vp_present_ffi(uint64_t handle) {

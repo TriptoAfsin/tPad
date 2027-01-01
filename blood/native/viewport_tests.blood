@@ -48,7 +48,7 @@ test "Blood engine Buffer and Viewport drive DirectWrite/Direct2D rendering and 
         // Render to a 480x120 BGRA DIB and verify dark theme page background + purple keyword glyphs!
         let pixels = Vec.filled<u32>(480u64 * 120u64, 0u32)
         assert ViewportHost.draw_dib(h, mut pixels, 480u32, 120u32) == 1
-        assert (pixels[0u64] & 0x00ffffffu32) == 0x181a1fu32
+        assert (pixels[0u64] & 0x00ffffffu32) == 0x16171cu32
 
         let colored = 0u64
         for y in 4u64..28u64 {

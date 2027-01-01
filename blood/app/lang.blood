@@ -29,6 +29,11 @@ fn lang_engine(id: str) -> engine.Language {
         _ => .Plain
     }
 }
+/// How a file is coloured, from its name.
+fn lang_for_path(path: str) -> engine.Language {
+    if lang_from_name(path) is .Some(id) { return lang_engine(id) }
+    engine.Language.from_path(path)
+}
 fn lang_from_name(path: str) -> Option<str> {
     let n = std.text.lower(std.path.file_name_in(.Windows, path) ?? path.clone())
     if n == ".env" || n.starts_with(".env.") || n.ends_with(".env") { return .Some("env") }

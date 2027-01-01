@@ -42,7 +42,23 @@ pub struct Find { pub open: bool, pub replace: bool, pub q: TextEdit, pub with: 
 #[derive(Default, Clone, Copy)]
 pub struct Counts { pub words: usize, pub chars: usize }
 
+/// How long the wheel has been turning one way, which is what makes a long scroll speed up.
+#[derive(Default)]
+pub struct WheelRun { last: Option<std::time::Instant>, up: bool, notches: u32 }
+impl WheelRun {
+    /// How many times further than usual this notch goes.
+    pub fn turn(&mut self, up: bool, now: std::time::Instant) -> f32 {
+        let same = up == self.up && self.last.is_some_and(|t| now.duration_since(t).as_millis() < 220);
+        self.notches = if same { self.notches.saturating_add(1) } else { 0 };
+        (self.last, self.up) = (Some(now), up);
+        speed_up(self.notches)
+    }
+}
+/// The first nine notches are plain, then each adds a little, up to four times as far.
+fn speed_up(notches: u32) -> f32 { 1.0 + (notches.saturating_sub(8) as f32 * 0.15).min(3.0) }
+
 pub struct App {
+    pub wheel: WheelRun,
     pub store: Store,
     pub notes: Vec<Note>,
     pub closed: Vec<Meta>,
@@ -108,7 +124,7 @@ impl App {
         let mut a = App {
             themes: themes::all(&store.dir.join("themes")).0, over: None,
             store, notes: vec![], closed: vec![], active: ix.active, next: ix.next, set: ix.settings,
-            menu: None, panel: None, goto: None, rename: None, notice: None, find: Find::default(), query: TextEdit::new(""), texts: HashMap::new(), hits: vec![],
+            wheel: WheelRun::default(), menu: None, panel: None, goto: None, rename: None, notice: None, find: Find::default(), query: TextEdit::new(""), texts: HashMap::new(), hits: vec![],
             clear_armed: false, fonts: vec![], font_list: false, font_q: TextEdit::new(""), accent_q: TextEdit::new(""), set_q: TextEdit::new(""), types: crate::assoc::State::Off, counts: Counts::default(), unspelled: HashMap::new(), compare: None, diff: DiffState::default(), column: false, counted: None, dirty: HashSet::new(), since: None, due: 0.0, writer: None,
             failed: Default::default(), started: false, open_first, history_changed: ix.move_history, edit: (0, 0, 0.0),
         };
@@ -535,6 +551,7 @@ impl App {
         n.crlf = files::is_crlf(&s);
         n.enc = enc;
         n.doc = editor(files::to_lf(&s));
+        n.doc.set_caret(0);
         n.meta.title = store::first_line(&s);
         n.meta.lang = lang::from_name(&name).map(String::from);
         n.meta.disk = files::hash(&b);

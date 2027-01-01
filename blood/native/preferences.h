@@ -5,7 +5,7 @@ typedef struct {
     int points, highlight;
 } Preferences;
 
-static const Preferences pref_defaults={L"Consolas",12,1};
+static const Preferences pref_defaults={L"Cascadia Mono",11,1};
 static Preferences prefs;
 static WCHAR pref_file[MAX_PATH];
 static void apply_style(HWND edit,int change_font);
@@ -40,7 +40,7 @@ static int pref_chord(const WCHAR *s) {
     static const struct { WCHAR *name; int vk; } keys[]={
         {L"+",VK_OEM_PLUS},{L"-",VK_OEM_MINUS},{L",",VK_OEM_COMMA},{L".",VK_OEM_PERIOD},
         {L"Up",VK_UP},{L"Down",VK_DOWN},{L"Left",VK_LEFT},{L"Right",VK_RIGHT},
-        {L"Space",VK_SPACE},{L"/",VK_OEM_2},{L"[",VK_OEM_4},{L"]",VK_OEM_6}
+        {L"Space",VK_SPACE},{L"Enter",VK_RETURN},{L"/",VK_OEM_2},{L"[",VK_OEM_4},{L"]",VK_OEM_6}
     };
     for (int i=0;i<ARRAYSIZE(keys);++i) if (!_wcsicmp(s,keys[i].name)) return mods+keys[i].vk;
     return 0;
@@ -51,7 +51,7 @@ static void pref_collect(HMENU menu) {
         HMENU child=GetSubMenu(menu,i);
         if (child) { pref_collect(child); continue; }
         UINT id=GetMenuItemID(menu,i);
-        if (!id || id==10 || id>=200 || binding_count>=ARRAYSIZE(bindings)) continue;
+        if (!id || id==10 || (id>=200 && id<400) || binding_count>=ARRAYSIZE(bindings)) continue;
         WCHAR label[128];
         GetMenuStringW(menu,i,label,ARRAYSIZE(label),MF_BYPOSITION);
         WCHAR *key=wcschr(label,L'\t');
@@ -72,9 +72,6 @@ static void preferences_init(void) {
     else {
         wcscat_s(pref_file,ARRAYSIZE(pref_file),home ? L"\\preferences.ini" : L"\\tPad Blood\\preferences.ini");
         if (GetFileAttributesW(pref_file) != INVALID_FILE_ATTRIBUTES) {
-            GetPrivateProfileStringW(L"Editor",L"Font",pref_defaults.face,prefs.face,LF_FACESIZE,pref_file);
-            int pts=GetPrivateProfileIntW(L"Editor",L"Points",12,pref_file);
-            if (pts>=6 && pts<=72) prefs.points=pts;
             prefs.highlight=GetPrivateProfileIntW(L"Editor",L"Highlight",1,pref_file)!=0;
         }
     }
@@ -87,14 +84,15 @@ static int pref_command(int mods,int key) {
     if (key==VK_NUMPAD0) key=L'0';
     int chord=mods+key;
     for (int i=0;i<binding_count;++i) if (bindings[i].chord==chord) return bindings[i].id;
-    int alias=chord==KeyCtrl+'T'?1:chord==KeyCtrl+VK_F4?6:chord==KeyCtrl+KeyShift+'Z'?71:
+    if (chord>=KeyCtrl+'1' && chord<=KeyCtrl+'9') { int i=chord-KeyCtrl-'1'; return i==8 ? 999+count : i<count ? 1000+i : 0; }
+    int alias=chord==KeyCtrl+'N'?1:chord==KeyCtrl+VK_F4?6:chord==KeyCtrl+KeyShift+'Z'?71:
               chord==KeyCtrl+KeyShift+VK_OEM_PLUS?30:0;
     return alias;
 }
 
 static int preferences_shortcut(MSG *msg) {
     if ((msg->message!=WM_KEYDOWN && msg->message!=WM_SYSKEYDOWN) ||
-        (msg->hwnd!=frame && !IsChild(frame,msg->hwnd))) return 0;
+        (msg->hwnd!=frame && !IsChild(frame,msg->hwnd) && !(search_window && (msg->hwnd==search_window || IsChild(search_window,msg->hwnd))))) return 0;
     int mods=(GetKeyState(VK_CONTROL)<0?KeyCtrl:0)|(GetKeyState(VK_MENU)<0?KeyAlt:0)|
              (GetKeyState(VK_SHIFT)<0?KeyShift:0);
     if ((mods&KeyCtrl) && GetKeyState(VK_RMENU)<0) return 0;
@@ -102,97 +100,4 @@ static int preferences_shortcut(MSG *msg) {
     int id=pref_command(mods,key);
     if (id && menu_bar && (GetMenuState(menu_bar,(UINT)id,MF_BYCOMMAND) & (MF_GRAYED|MF_DISABLED))) return 0;
     return id;
-}
-
-static void pref_warning(HWND dlg,const WCHAR *message) {
-    MessageBoxW(dlg,message,L"tPad",MB_OK|MB_ICONWARNING);
-}
-
-static int pref_write(const WCHAR *section,const WCHAR *key,const WCHAR *value) {
-    if (!*pref_file) return 0;
-    WCHAR dir[MAX_PATH];
-    wcscpy_s(dir,ARRAYSIZE(dir),pref_file);
-    WCHAR *slash=wcsrchr(dir,L'\\');
-    if (slash) { *slash=0; CreateDirectoryW(dir,NULL); }
-    // A UTF-16 BOM enables Unicode profile values, including localized font names.
-    HANDLE f=CreateFileW(pref_file,GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
-    if (f!=INVALID_HANDLE_VALUE) {
-        DWORD written;
-        WriteFile(f,L"\xfeff",2,&written,NULL);
-        CloseHandle(f);
-    }
-    return WritePrivateProfileStringW(section,key,value,pref_file);
-}
-
-static int pref_number(const WCHAR *name,int value) {
-    WCHAR number[24];
-    swprintf(number,ARRAYSIZE(number),L"%d",value);
-    return pref_write(L"Editor",name,number);
-}
-
-static void pref_show(HWND dlg,Preferences *p) {
-    WCHAR name[80];
-    swprintf(name,ARRAYSIZE(name),L"%ls, %d pt",p->face,p->points);
-    SetDlgItemTextW(dlg,20,name);
-    CheckDlgButton(dlg,24,p->highlight?BST_CHECKED:BST_UNCHECKED);
-}
-
-static INT_PTR CALLBACK pref_window(HWND dlg,UINT m,WPARAM w,LPARAM l) {
-    Preferences *p=(Preferences *)GetWindowLongPtrW(dlg,DWLP_USER);
-    if (m==WM_INITDIALOG) {
-        SetWindowLongPtrW(dlg,DWLP_USER,l);
-        SetWindowTextW(dlg,L"Preferences");
-        search_control(dlg,L"BUTTON",L"&Font...",21,0,9,10,72,16);
-        search_control(dlg,L"STATIC",L"",20,0,88,13,186,14);
-        search_control(dlg,L"BUTTON",L"Highlight &syntax in code files",24,BS_AUTOCHECKBOX,9,33,246,14);
-        search_control(dlg,L"BUTTON",L"&Defaults",27,0,9,59,62,16);
-        search_control(dlg,L"BUTTON",L"OK",IDOK,BS_DEFPUSHBUTTON,158,59,52,16);
-        search_control(dlg,L"BUTTON",L"Cancel",IDCANCEL,0,215,59,52,16);
-        pref_show(dlg,(Preferences *)l);
-        return TRUE;
-    }
-    if (m!=WM_COMMAND || !p) return FALSE;
-    switch (LOWORD(w)) {
-    case 21: {
-        LOGFONTW font={.lfHeight=-MulDiv(p->points,dpi,72)};
-        wcscpy_s(font.lfFaceName,LF_FACESIZE,p->face);
-        CHOOSEFONTW spec={.lStructSize=sizeof(spec),.hwndOwner=dlg,.lpLogFont=&font,
-            .Flags=CF_SCREENFONTS|CF_INITTOLOGFONTSTRUCT|CF_NOVERTFONTS|CF_NOSTYLESEL|CF_LIMITSIZE,
-            .nSizeMin=6,.nSizeMax=72};
-        if (ChooseFontW(&spec)) {
-            wcscpy_s(p->face,LF_FACESIZE,font.lfFaceName);
-            p->points=(spec.iPointSize+5)/10;
-        }
-        break;
-    }
-    case 24: p->highlight=IsDlgButtonChecked(dlg,24)==BST_CHECKED; break;
-    case 27: *p=pref_defaults; break;
-    case IDOK: case IDCANCEL: EndDialog(dlg,LOWORD(w)); return TRUE;
-    default: return FALSE;
-    }
-    pref_show(dlg,p);
-    return TRUE;
-}
-
-static void preferences_dialog(void) {
-    if (hidden) return;
-    Preferences draft=prefs;
-    struct { DLGTEMPLATE dlg; WORD menu,cls,title; } layout={
-        {WS_POPUP|WS_CAPTION|WS_SYSMENU|DS_MODALFRAME|DS_CENTER,0,0,0,0,276,84},0,0,0};
-    INT_PTR result=DialogBoxIndirectParamW(instance,&layout.dlg,frame,pref_window,(LPARAM)&draft);
-    if (result==-1) pref_warning(frame,L"Unable to open preferences.");
-    if (result!=IDOK) return;
-    if (!pref_write(L"Editor",L"Font",draft.face) || !pref_number(L"Points",draft.points) ||
-        !pref_number(L"Highlight",draft.highlight))
-        pref_warning(frame,L"Settings applied, but preferences.ini could not be saved.");
-    prefs=draft;
-#ifdef NP_HAS_VIEWPORT_ENGINE
-    if (engine_mode && engine_vp) {
-        np_vp_set_style(engine_vp,prefs.face,(float)prefs.points,(uint32_t)zoom,(uint32_t)dpi,theme,flags&1);
-        pending=131;
-    } else
-#endif
-    {
-        for (int i=0;i<count;++i) if (edits[i]) apply_style(edits[i],1);
-    }
 }

@@ -255,6 +255,7 @@ fn body(rt: &Runtime<App>) -> String { rt.state.cur().doc.text.to_string() }
     let f = d.join("a.txt");
     std::fs::write(&f, "one\r\ntwo\r\n").unwrap();
     let mut rt = start(&d, vec![f]);
+    press(&mut rt, Key::End, ctrl());
     typed(&mut rt, "x");
     press(&mut rt, Key::Function(8), Mods::default()); run(&mut rt, 20);
     assert!(rt.state.compare.is_some());
@@ -366,4 +367,58 @@ fn body(rt: &Runtime<App>) -> String { rt.state.cur().doc.text.to_string() }
     }
     rt.state.finish();
     std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// Where the page is, in points from its top.
+fn page(rt: &Runtime<App>) -> f64 { rt.scroll_offset_f64(&ui::page_key(rt.state.active)).expect("the page scrolls").1 }
+#[test] fn the_wheel_scrolls_and_speeds_up() {
+    let d = dir("wheel");
+    std::fs::create_dir_all(&d).unwrap();
+    let f = d.join("long.txt");
+    std::fs::write(&f, "a line of text\n".repeat(5000)).unwrap();
+    let mut rt = start(&d, vec![f]);
+    let mut notch = |rt: &mut Runtime<App>, n: usize| {
+        let from = page(rt);
+        for _ in 0..n { let mut e = rune::WheelEvent::new(0.0, -60.0); (e.x, e.y, e.notch, e.ticks) = (400.0, 300.0, true, Some(-1.0)); rt.pointer_move(400.0, 300.0); rt.wheel_event(e); rt.frame(1.0 / 60.0); }
+        run(rt, 60);
+        page(rt) - from
+    };
+    let one = notch(&mut rt, 1);
+    assert!(one > 30.0, "one notch moved {one}");
+    rt.state.wheel = Default::default();
+    let few = notch(&mut rt, 8);
+    assert!((few - one * 8.0).abs() < one, "eight notches moved {few}, one {one}");
+    rt.state.wheel = Default::default();
+    let many = notch(&mut rt, 40);
+    assert!(many > one * 90.0, "forty notches moved {many}, one {one}");
+    rt.state.set.speed_up = false;
+    let plain = notch(&mut rt, 40);
+    assert!((plain - one * 40.0).abs() < one * 2.0, "forty plain notches moved {plain}, one {one}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test] fn the_page_follows_the_cursor() {
+    let d = dir("follow");
+    std::fs::create_dir_all(&d).unwrap();
+    let f = d.join("long.txt");
+    std::fs::write(&f, "a line of text\n".repeat(400)).unwrap();
+    let mut rt = start(&d, vec![f]);
+    assert_eq!((rt.state.cur().doc.range().0, page(&rt)), (0, 0.0), "a file opens at its top");
+    press(&mut rt, Key::End, ctrl()); run(&mut rt, 60);
+    let end = page(&rt);
+    assert!(end > 5000.0, "the end is shown, at {end}");
+    typed(&mut rt, "\n\n\nlast"); run(&mut rt, 60);
+    assert!(page(&rt) > end + 40.0, "typing at the end keeps the cursor in view");
+    press(&mut rt, Key::Home, ctrl()); run(&mut rt, 60);
+    assert!(page(&rt) < 20.0, "back at the top, at {}", page(&rt));
+    // Going to a line shows it.
+    press(&mut rt, Key::Command('g'), ctrl()); run(&mut rt, 20); typed(&mut rt, "300\n"); run(&mut rt, 60);
+    assert!(page(&rt) > 3000.0, "line 300 is shown, at {}", page(&rt));
+    // The middle button: click, move down, and it scrolls until the next click.
+    let from = page(&rt);
+    rt.pointer_move(400.0, 200.0);
+    rt.button_down(400.0, 200.0, rune::PointerButton::Middle); rt.button_up(400.0, 200.0, rune::PointerButton::Middle);
+    rt.pointer_move(400.0, 330.0); run(&mut rt, 30);
+    assert!(page(&rt) > from + 100.0, "the middle button moved it from {from} to {}", page(&rt));
+    let _ = std::fs::remove_dir_all(&d);
 }

@@ -481,8 +481,14 @@ static void search_open(int replace) {
         RegisterClassW(&cls);
         find.loading = 1;
         search_window = CreateWindowExW(WS_EX_CONTROLPARENT,cls.lpszClassName,L"Find and Replace",
-            WS_CHILD|WS_CLIPCHILDREN,0,0,0,0,frame,NULL,cls.hInstance,NULL);
+            WS_POPUP|WS_CLIPCHILDREN,0,0,0,0,frame,NULL,cls.hInstance,NULL);
         find.loading = 0;
+        if (search_window && look.attribute) {
+            int round = 2;
+            COLORREF edge = hue(skin.line);
+            look.attribute(search_window,33,&round,sizeof round);
+            look.attribute(search_window,34,&edge,sizeof edge);
+        }
         if (!search_window) {
             MessageBoxW(frame,L"Unable to open the search panel.",L"Find",MB_ICONERROR);
             return;

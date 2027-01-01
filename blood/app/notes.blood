@@ -14,7 +14,7 @@ fn EngineSession.new_id(mut es: EngineSession) -> u64 {
 fn EngineTab.describe(mut t: EngineTab, text: str) {
     t.meta.title = first_line(text)
     if t.path.is_empty() && !t.meta.lang_set { t.meta.lang = guess_lang(doc_head(text)) }
-    let lang = if t.meta.lang is .Some(l) { lang_engine(l) } else { engine.Language.from_path(t.path) }
+    let lang = if t.meta.lang is .Some(l) { lang_engine(l) } else { lang_for_path(t.path) }
     if t.syntax.language() != lang { t.syntax.set_language(lang) }
 }
 
@@ -27,11 +27,13 @@ fn stored_tab(move m: Meta) -> EngineTab {
     t
 }
 
-fn session_from_index(move ix: Index, dir: str) -> EngineSession {
+fn session_from_index(move found: Stored, dir: str) -> EngineSession {
+    let ix = move found.index
     let es = engine_session_from_restored(Session {})
     let _ = es.tabs.try_remove(0)
     es.dir = dir.clone()
     es.next_id = ix.next
+    es.history_changed = found.move_history
     es.wrap = ix.settings.wrap
     es.theme = match ix.settings.mode { "Light" => 0u64, "Dark" => 1u64, _ => 7u64 }
     es.zoom = std.num.clamp((ix.settings.zoom * 100.0 + 0.5).to_u64(), 50u64, 300u64)
@@ -98,13 +100,17 @@ fn store_all(mut es: EngineSession) needs { std.sys.Fs, std.sys.Clock } fails { 
         ix.notes.push(es.tabs[i].meta.clone())
         if i == es.active { ix.active = es.tabs[i].meta.id }
     }
-    for m in es.closed { ix.notes.push(m.clone()) }
     es.settings.mode = match es.theme { 0u64 => "Light", 1u64 => "Dark", _ => "System" }
     es.settings.wrap = es.wrap
     es.settings.zoom = es.zoom.to_f64() / 100.0
     ix.settings = es.settings.clone()
     std.sys.Fs.make_dir_all(es.dir)?
-    save_index(es.dir, std.json.encode(ix))?
+    // The history first: a note is never in neither list.
+    if es.history_changed {
+        save_list(es.dir, "history", std.json.encode(es.closed))?
+        es.history_changed = false
+    }
+    save_list(es.dir, "index", std.json.encode(ix))?
 }
 
 /// Close the active tab into the history. An empty note is dropped, and a private one is forgotten.
@@ -122,6 +128,7 @@ fn close_note(mut es: EngineSession) needs { std.sys.Fs, std.sys.Clock } fails {
     let m = tab.meta.clone()
     m.closed = .Some(now_seconds())
     es.closed.push(move m)
+    es.history_changed = true
 }
 
 fn test_session(dir: str) -> EngineSession needs { std.sys.Fs } { session_from_index(load_index(dir), dir) }
@@ -151,6 +158,19 @@ test "notes come back after a restart, open or closed" {
         assert back.tabs[0].meta.label() == "first note"
         assert (back.tabs[1].meta.lang ?? "") == "json"
         assert back.next_id == es.next_id
+    }
+}
+test "the history has its own file, and survives losing it" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, native.Legacy } {
+        let es = test_session("p")
+        test_note(mut es, "open")
+        test_note(mut es, "shut")
+        close_note(mut es)?
+        store_all(mut es)?
+        assert !std.sys.Fs.read_text("p\\index.json")?.contains("shut") && std.sys.Fs.read_text("p\\history.json")?.contains("shut")
+        std.sys.Fs.write_atomic("p\\history.json", "{")?
+        let back = test_session("p")
+        assert back.tabs.len() == 1 && back.closed.len() == 1 && back.closed[0].title == "shut" && back.history_changed
     }
 }
 test "saving leaves unopened notes alone" {

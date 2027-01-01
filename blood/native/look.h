@@ -1,17 +1,22 @@
 #pragma once
 #include <commctrl.h>
 #include <wchar.h>
+#include <math.h>
 
 // One place for the colors and the window chrome. Everything here is optional
 // decoration: when Windows lacks a call, the control keeps its stock look.
 // The mark is the warm note on the active tab and unsaved documents.
 typedef struct { COLORREF page, ink, strip, accent, mark; } Colors;
 #define HEX(c) RGB((0x##c >> 16), (0x##c >> 8), 0x##c)
-static const Colors palettes[] = {
-    { HEX(ffffff), HEX(181a1f), HEX(f3f4f6), HEX(2563eb), HEX(b91c1c) },
-    { HEX(181a1f), HEX(eceff4), HEX(20232a), HEX(60a5fa), HEX(ef4444) },
-};
-static Colors colors(void) { return palettes[theme]; }
+#include "skin_data.h"
+// The theme in use, with the accent from settings. `skin_code` tells the text window which one that is.
+static Skin skin;
+static int skin_code;
+static COLORREF hue(uint32_t c) { return RGB(c>>16,c>>8,c); }
+static Colors colors(void) {
+    if (!skin.name) skin = skins[theme];
+    return (Colors){hue(skin.bg),hue(skin.text),hue(skin.panel),hue(skin.accent),hue(skin.accent)};
+}
 static int px(int n) { return MulDiv(n, dpi, 96); }
 
 // Percent of a laid over b.
@@ -23,7 +28,38 @@ static COLORREF mix(COLORREF a, COLORREF b, int percent) {
 static int bright(COLORREF c) {
     return GetRValue(c)*299 + GetGValue(c)*587 + GetBValue(c)*114 > 140000;
 }
-static int look_dark(void) { return !bright(colors().strip); }
+static int look_dark(void) { colors(); return skin.dark; }
+
+static uint32_t skin_mix(uint32_t a, uint32_t b, double t) {
+    uint32_t out = 0;
+    for (int s=16; s>=0; s-=8) { double x = (a>>s)&255, y = (b>>s)&255; out |= (uint32_t)(x+(y-x)*t+0.5)<<s; }
+    return out;
+}
+static double skin_light(uint32_t c) {
+    double v[3];
+    for (int i=0; i<3; i++) { double x = ((c>>(16-8*i))&255)/255.0; v[i] = x <= 0.04045 ? x/12.92 : pow((x+0.055)/1.055,2.4); }
+    return 0.2126*v[0]+0.7152*v[1]+0.0722*v[2];
+}
+static double skin_contrast(uint32_t a, uint32_t b) {
+    double x = skin_light(a), y = skin_light(b);
+    return (max(x,y)+0.05)/(min(x,y)+0.05);
+}
+// A theme with another accent, lightened or darkened only as far as it takes to stay readable. Same rule as the Rust build.
+static Skin skin_with(Skin s, uint32_t accent) {
+    uint32_t end = s.dark ? 0xffffff : 0, a = end, sel = s.bg;
+    for (int i=0; i<=40; i++) {
+        uint32_t c = skin_mix(accent,end,i/40.0);
+        if (skin_contrast(c,s.bg) >= 4.5 && skin_contrast(c,s.panel) >= 4.5 && skin_contrast(c,s.raised) >= 4.5) { a = c; break; }
+    }
+    for (int i=0; i<=40; i++) {
+        uint32_t c = skin_mix(s.bg,a,0.34*(1-i/40.0));
+        if (skin_contrast(s.text,c) >= 7) { sel = c; break; }
+    }
+    s.accent = s.head = a;
+    s.sel = sel;
+    s.on_accent = skin_contrast(a,0) >= skin_contrast(a,0xffffff) ? 0 : 0xffffff;
+    return s;
+}
 
 static struct {
     HRESULT (WINAPI *attribute)(HWND,DWORD,LPCVOID,DWORD);
@@ -32,6 +68,7 @@ static struct {
     int (WINAPI *mode)(int);
     void (WINAPI *flush)(void);
     BOOL (WINAPI *allow)(HWND,BOOL);
+    HRESULT (WINAPI *vsync)(void);
     HHOOK hook;
     HFONT font, glyph[16];
 } look;
@@ -260,6 +297,7 @@ static void look_start(void) {
     HMODULE dwm = LoadLibraryExW(L"dwmapi.dll",NULL,LOAD_LIBRARY_SEARCH_SYSTEM32);
     HMODULE ux = LoadLibraryExW(L"uxtheme.dll",NULL,LOAD_LIBRARY_SEARCH_SYSTEM32);
     HMODULE nt = GetModuleHandleW(L"ntdll.dll");
+    if (dwm) look.vsync = (void*)GetProcAddress(dwm,"DwmFlush");
     if (dwm) look.attribute = (void*)GetProcAddress(dwm,"DwmSetWindowAttribute");
     if (ux) look.theme = (void*)GetProcAddress(ux,"SetWindowTheme");
     LONG (WINAPI *version)(OSVERSIONINFOW*) = nt ? (void*)GetProcAddress(nt,"RtlGetVersion") : NULL;
@@ -285,3 +323,5 @@ static void look_app(HWND h) {
     if (look.flush) look.flush();
     look_window(h);
 }
+
+#include "paint.h"

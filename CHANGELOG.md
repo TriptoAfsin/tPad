@@ -10,3 +10,5 @@ The first release.
 - 13 themes, your own themes as JSON files, and accent colours.
 - Spell check with the languages installed in Windows, and text tools in the right-click menu.
 - Adds itself to "Open with" and Windows' default apps, with an icon for each kind of file.
+- Smooth scrolling in step with the screen, faster on long scrolls, and with the middle mouse button.
+- Word wrap and line numbers, each with its own switch.

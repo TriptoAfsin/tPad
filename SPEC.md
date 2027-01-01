@@ -106,6 +106,8 @@ Convert never replaces text when the input is invalid. It says what is wrong and
 | L9 | Split window: two notes side by side, both editable, with a divider that drags. Ctrl+\\ or "Open beside" on a tab. Kept over a restart |
 | L10 | Every action has a key or can be reached with keys alone. F1 lists the shortcuts |
 | L11 | The icon is a notepad with the "t" from tFiles. About shows it with the version and links to the source, the issue list and the licence |
+| L12 | Settings > File types adds tPad to "Open with" and to Windows' default apps for 7 kinds of file, each with its own icon, for this user only. It takes only its own entries out again |
+| L13 | The page scrolls in step with the screen. Keep the wheel turning and each notch goes further, up to four times (a switch in Settings). The middle button scrolls: click and move, or hold and drag |
 | L5 | Motion never delays typing, lasts 200 ms at most, and is off when Windows has animations turned off |
 
 History opens from the clock icon, and a status bar sits below. Reference: `docs/design/mockups.html` (Tabs and Shelf).
@@ -122,16 +124,19 @@ Plugins, LSP, terminal, git, file tree, sync, AI.
 
 Both builds are release builds on the same PC, run in turn.
 
-Measured 2 January 2027, the four apps in turn after one warm-up. Nine launches each, five for Notepad++ and the 9.8 MB file. The two launch times for tPad average four rounds. Middle value. Each app opened what it had: 20 notes for tPad, four files for Winc, its last session for Notepad++.
+Measured 2 January 2027, the apps in turn after one warm-up, four to nine launches each, middle value. Each app opened what it had: 20 notes for tPad, 70 tabs for Windows Notepad, four files for Winc, its last session for Notepad++.
 
-| Measure | Target | Rust | Blood | Winc | Notepad++ |
-|---|---|---|---|---|---|
-| Launch to text on screen | 100 ms | **98 ms** | 109 ms | 120 ms | 528 ms |
-| Working set | 60 MB | 68 MB | **43 MB** | 54 MB | 69 MB |
-| Program size | 10 MB | 27 MB | **1.2 MB** | 25 MB | 8 MB |
-| Processor time while idle, over 3 s | 0 | 16 ms | **0 ms** | 109 ms | **0 ms** |
-| Open a 9.8 MB file | 500 ms | 221 ms | **105 ms** | not measured | not measured |
-| Exact text on disk when killed 1 s after typing | always | 12 of 12 | 12 of 12 | not measured | not measured |
-| Features | all IDs above | built, some still to be tried by hand | notes, files and find. The rest is open | not scored | not scored |
+| Measure | Target | Rust | Blood | Windows Notepad | Winc | Notepad++ |
+|---|---|---|---|---|---|---|
+| Launch to text on screen | 100 ms | **96 ms** | 106 ms | 234 ms | 121 ms | 532 ms |
+| Working set | 60 MB | 68 MB | **43 MB** | 145 MB | 54 MB | 67 MB |
+| Program size | 10 MB | 28 MB | **1.4 MB** | 18 MB | 25 MB | 8 MB |
+| Processor time while idle, over 2 to 3 s | 0 | **0 ms** | **0 ms** | **0 ms** | **0 ms** | 16 ms |
+| Scrolling, steps a second at 160 Hz | every refresh | **157** | **155** | not measured | **155** | 19 |
+| Longest gap while scrolling | 25 ms | 13 ms | 13 ms | not measured | 13 ms | 63 ms |
+| Open a 9.8 MB note | 500 ms | 210 ms | **105 ms** | not measured | not measured | not measured |
+| Processor time for a typed key | 5 ms | 4.4 ms | **2.1 ms** | not measured | not measured | not measured |
+| Exact text on disk when killed 1 s after typing | always | 16 of 16 | 16 of 16 | not measured | not measured | not measured |
+| Features | all IDs above | built, some still to be tried by hand | no spell check, split, compare, own theme files or file types | not scored | not scored | not scored |
 
-Not like for like: the Blood build starts from NotepadBlood's finished editor, and it does less so far.
+Windows Notepad was only opened and closed: it held real tabs, so nothing was typed or opened in it.

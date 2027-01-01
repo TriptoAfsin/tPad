@@ -1,0 +1,365 @@
+namespace notepad
+
+// What the menus and the shortcuts of the window do to a note. Menu numbers are listed in native/windows.c and native/menu.h.
+
+fn field_of(s: str) -> str { s.replace("\t", " ").replace("\n", " ").replace("\r", " ") }
+fn units(s: str) -> u64 { std.utf16.utf8_to_utf16(s).len() }
+
+/// "12 words, 80 characters", or the size of a note too big to count on every pause.
+fn count_text(text: str) -> str {
+    let raw: [u8] = text
+    if raw.len() > 4194304 { let mb = raw.len() / 1048576; return "$mb MB" }
+    let (words, letters, inside) = (0u64, 0u64, false)
+    for b in raw {
+        if (b & 192u8) != 128u8 { letters += 1 }
+        // A dash or a hash on its own is not a word.
+        let mark = b < 128u8 && !(b >= '0' && b <= '9') && !(b >= 'a' && b <= 'z') && !(b >= 'A' && b <= 'Z')
+        if b == ' ' || b == '\n' || b == '\t' { inside = false }
+        else if !mark && !inside { words += 1; inside = true }
+    }
+    let w = if words == 1 { "word" } else { "words" }
+    let l = if letters == 1 { "character" } else { "characters" }
+    "$words $w, $letters $l"
+}
+fn ago(then: u64, now: u64) -> str {
+    let m = (now - std.num.min(then, now)) / 60
+    if m == 0 { return "just now" }
+    if m < 60 { return "$m min ago" }
+    let h = m / 60
+    if h < 24 { return "$h h ago" }
+    let d = h / 24
+    "$d d ago"
+}
+
+/// The start and end of the lines that hold a..z, without the last line break.
+fn line_span(text: str, a: u64, z: u64) -> (u64, u64) {
+    let raw: [u8] = text
+    let start = a
+    while start > 0 && raw[start - 1] != '\n' { start -= 1 }
+    // A selection that ends just after a line break doesn't reach into the next line.
+    let end = if z > a && raw[z - 1] == '\n' { z - 1 } else { z }
+    while end < raw.len() && raw[end] != '\n' { end += 1 }
+    (start, end)
+}
+
+/// Replace start..end as one undo step, and select the result when `keep` is set.
+fn swap_text(mut t: EngineTab, start: u64, end: u64, with: str, keep: bool) -> bool {
+    if t.ed.is_composing() { return false }
+    let one = Vec.new<engine.Selection>()
+    one.push(engine.Selection.new(start, end))
+    if (try t.ed.set_selections(engine.SelectionSet.from_vec(move one, 0u64))).is_err() { return false }
+    if (try t.ed.insert_text(with.clone())).is_err() { return false }
+    t.ed.break_undo_group()
+    t.refresh_dirty()
+    t.syntax.invalidate(0u64, t.ed.line_count())
+    t.folds.clear()
+    if keep {
+        let back = Vec.new<engine.Selection>()
+        back.push(engine.Selection.new(start, start + with.len()))
+        let _ = try t.ed.set_selections(engine.SelectionSet.from_vec(move back, 0u64))
+    }
+    true
+}
+
+/// A text tool (400..=432) on the selection, or on the whole note when nothing is selected. Line tools take whole lines.
+fn use_tool(mut t: EngineTab, cmd: i32) -> bool {
+    let text = t.ed.committed_text()
+    let sel = t.ed.primary_selection()
+    let (a, z) = (sel.start(), sel.end())
+    let some = a != z
+    let lines = (cmd >= 410 && cmd <= 415) || cmd == 431 || cmd == 432
+    if !some && cmd < 430 { a = 0; z = text.len() }
+    if lines { let (from, to) = line_span(text, a, z); a = from; z = to }
+    let .Some(out) = run_tool(cmd, text[a..z].clone()) else { return false }
+    if out == text[a..z] { return true }
+    swap_text(mut t, a, z, out, some)
+}
+
+/// Bold, italic and the like: marks around the selection, or an empty pair with the caret inside.
+fn put_mark(mut t: EngineTab, mark: str) {
+    let sel = t.ed.primary_selection()
+    let (a, z) = (sel.start(), sel.end())
+    if a != z {
+        let text = t.ed.committed_text()
+        let _ = swap_text(mut t, a, z, wrap_mark(text[a..z].clone(), mark), true)
+    } else if swap_text(mut t, a, z, "$mark$mark", false) { let _ = try t.ed.set_caret(a + mark.len()) }
+}
+fn put_link(mut t: EngineTab) {
+    let sel = t.ed.primary_selection()
+    let (a, z) = (sel.start(), sel.end())
+    let text = t.ed.committed_text()
+    let words = text[a..z].clone()
+    if words.starts_with("http://") || words.starts_with("https://") {
+        if swap_text(mut t, a, z, "[]($words)", false) { let _ = try t.ed.set_caret(a + 1) }
+    } else if swap_text(mut t, a, z, "[$words]()", false) { let _ = try t.ed.set_caret(a + words.len() + 3) }
+}
+fn drop_lines(mut t: EngineTab) {
+    let text = t.ed.committed_text()
+    let sel = t.ed.primary_selection()
+    let (a, z) = line_span(text, sel.start(), sel.end())
+    // Take the line break with it: the one after, or for the last line the one before.
+    if z < text.len() { z += 1 } else if a > 0 { a -= 1 }
+    let _ = swap_text(mut t, a, z, "", false)
+}
+
+/// Pinned tabs come first. Returns where the tab went.
+fn EngineSession.pin(mut es: EngineSession, i: u64) -> u64 {
+    es.tabs[i].meta.pinned = !es.tabs[i].meta.pinned
+    let on = es.active
+    let .Some(tab) = es.tabs.try_remove(i) else { return i }
+    let to = 0u64
+    while to < es.tabs.len() && es.tabs[to].meta.pinned { to += 1 }
+    let _ = try es.tabs.insert(to, move tab)
+    es.active = if on == i { to } else if on > i && on <= to { on - 1 } else if on < i && on >= to { on + 1 } else { on }
+    to
+}
+
+/// The settings panel's answer: light theme, dark theme, accent, font, size, line numbers and speeding up, one a line.
+fn Settings.take(mut s: Settings, text: str) {
+    let part = text.split("\n")
+    if part.len() != 7 { return }
+    s.light = part[0].clone()
+    s.dark = part[1].clone()
+    s.accent = part[2].clone()
+    s.font = part[3].clone()
+    s.font_size = std.num.clamp(((try std.text.parse_u64(part[4].clone())).ok() ?? 14u64).to_f64(), 9.0, 32.0)
+    s.numbers = part[5] == "1"
+    s.speed_up = part[6] == "1"
+}
+
+fn send_look(es: EngineSession) needs { native.Desktop } {
+    let s = es.settings
+    let bits = (if s.shelf { 1u64 } else { 0u64 }) + (if s.numbers { 2u64 } else { 0u64 }) + (if s.speed_up { 4u64 } else { 0u64 })
+    native.Desktop.look(wide("${s.light}\n${s.dark}\n${s.accent}\n${s.font}"), s.font_size.to_f32(), bits)
+}
+fn send_closed(es: EngineSession) needs { native.Desktop } {
+    let names = ""
+    let n = es.closed.len()
+    for k in 0u64..std.num.min(n, 30u64) {
+        if k > 0 { names.push("\n") }
+        names.push(field_of(es.closed[n - 1 - k].label()))
+    }
+    native.Desktop.closed(n, wide(names))
+}
+
+/// The notes that match, open ones first, then the closed ones from the newest. Ids are kept in `es.found`.
+fn find_notes(mut es: EngineSession, query: str) -> str needs { std.sys.Fs, std.sys.Clock } {
+    let now = now_seconds()
+    let rows = ""
+    es.found = []
+    let total = es.tabs.len() + es.closed.len()
+    for k in 0u64..total {
+        if es.found.len() >= 200 { break }
+        let open = k < es.tabs.len()
+        let m = if open { es.tabs[k].meta.clone() } else { es.closed[total - 1 - k].clone() }
+        let text = if open && es.tabs[k].loaded { es.tabs[k].ed.committed_text() } else { (try std.sys.Fs.read_text(note_file(es.dir, m.id))).ok() ?? "" }
+        let .Some(h) = search_note(m, text, query) else { continue }
+        if !rows.is_empty() { rows.push("\n") }
+        rows.push(field_of(m.label()))
+        rows.push("\t")
+        rows.push(field_of(h.line))
+        rows.push("\t")
+        rows.push(if open { "Open" } else { ago(m.closed ?? m.edited, now) })
+        let (at, len) = (units(h.line[0..h.at].clone()), units(h.line[h.at..h.at + h.len].clone()))
+        rows.push("\t$at\t$len")
+        es.found.push(m.id)
+    }
+    rows
+}
+
+/// Open a closed note again as the last tab.
+fn reopen_note(mut es: EngineSession, at: u64) -> bool needs { native.Desktop, native.ViewportHost, std.sys.Fs, native.Legacy } {
+    if at >= es.closed.len() { return false }
+    let m = es.closed[at].clone()
+    m.closed = .None
+    // Its file is open already, so this copy becomes a note of its own.
+    if m.path is .Some(p) && es.find(p).is_some() { m.path = .None; m.dirty = false }
+    if native.Desktop.reserve() == 0 { warn("Could not open another tab."); return false }
+    let _ = native.Desktop.load(es.tabs.len(), wide(""))
+    let _ = es.closed.try_remove(at)
+    es.history_changed = true
+    let tab = stored_tab(move m)
+    tab.syntax.set_enabled(native.ViewportHost.prefs_highlight() != 0)
+    es.tabs.push(move tab)
+    send_closed(es)
+    engine_show(mut es, es.tabs.len() - 1u64)
+    true
+}
+
+fn clear_history(mut es: EngineSession) needs { native.Desktop, std.sys.Fs } {
+    for m in es.closed { let _ = try std.sys.Fs.remove(note_file(es.dir, m.id)) }
+    es.closed = []
+    es.history_changed = true
+    send_closed(es)
+}
+
+fn close_tab(mut es: EngineSession, i: u64) -> bool needs { native.Desktop, native.ViewportHost, std.sys.Fs, std.sys.Clock } {
+    let back = es.active
+    es.active = i
+    if (try close_note(mut es)).is_err() {
+        es.active = back
+        warn("Couldn't save this note, so it is still open.")
+        return false
+    }
+    es.active = if back > i || back >= es.tabs.len() { if back > 0 { back - 1 } else { 0u64 } } else { back }
+    native.Desktop.remove(i)
+    true
+}
+
+/// Commands 150..=187, and 400 and up. Returns whether the command was one of them.
+fn run_action(mut es: EngineSession, cmd: i32) -> bool needs { native.Desktop, native.ViewportHost, std.sys.Fs, std.sys.Clock, native.Legacy } {
+    let i = es.active
+    let h = native.ViewportHost.active_handle()
+    let picked = std.num.min(native.ViewportHost.search_state(2), es.tabs.len() - 1u64)
+    let sel = (try es.tabs[i].ed.selected_text()).ok() ?? ""
+    if cmd >= 400 && cmd <= 432 {
+        if !use_tool(mut es.tabs[i], cmd) { warn(tool_problem(cmd)) }
+    } else if cmd >= 500 && cmd < 517 {
+        es.tabs[i].meta.lang = .Some(LANG_IDS[(cmd - 500).to_u64()].clone())
+        es.tabs[i].meta.lang_set = true
+        es.tabs[i].syntax.set_language(lang_engine(LANG_IDS[(cmd - 500).to_u64()]))
+    } else if cmd >= 600 && cmd < 630 {
+        let k = (cmd - 600).to_u64()
+        if k < es.closed.len() { let _ = reopen_note(mut es, es.closed.len() - 1u64 - k) }
+    } else if cmd == 150 { es.settings.shelf = !es.settings.shelf; send_look(es) }
+    else if cmd == 153 {
+        let words = field_of(sel)
+        if !std.text.trim(words).is_empty() {
+            let q = std.enc.percent_encode(shorten(words, 1500), .Component)
+            native.Desktop.visit(wide("https://www.google.com/search?q=$q"))
+        }
+    } else if cmd == 155 {
+        let _ = es.pin(picked)
+        for k in 0u64..es.tabs.len() { engine_label_tab(es, k) }
+        engine_show(mut es, es.active)
+    } else if cmd == 156 || cmd == 158 {
+        if cmd == 156 { load_note(mut es, picked) }
+        let text = if cmd == 156 { es.tabs[picked].ed.committed_text() } else { sel }
+        if cmd == 156 || !text.is_empty() {
+            let secret = es.tabs[if cmd == 156 { picked } else { i }].private
+            let _ = engine_append_tab(mut es, Document { text: text.clone() })
+            es.tabs[es.active].private = secret
+            es.tabs[es.active].describe(text)
+        }
+    } else if cmd == 159 || cmd == 186 || cmd == 187 {
+        if !sel.is_empty() && h != 0u64 {
+            let lang = es.tabs[i].meta.lang ?? ""
+            let out = if cmd == 159 { code_block(sel, if lang == "text" || lang == "markdown" { "" } else { lang }) } else if cmd == 186 { one_line(sel) } else { std.json.encode(sel) }
+            let _ = engine_write_clipboard(h, out)
+        }
+    } else if cmd == 160 { put_mark(mut es.tabs[i], "**") }
+    else if cmd == 161 { put_mark(mut es.tabs[i], "*") }
+    else if cmd == 162 { put_link(mut es.tabs[i]) }
+    else if cmd == 167 { drop_lines(mut es.tabs[i]) }
+    else if cmd == 168 {
+        if (try es.tabs[i].ed.duplicate_lines(true)).ok() ?? false {
+            es.tabs[i].refresh_dirty()
+            es.tabs[i].syntax.invalidate(0u64, es.tabs[i].ed.line_count())
+            es.tabs[i].folds.clear()
+        }
+    } else if cmd == 169 {
+        if es.tabs[picked].path.is_empty() {
+            load_note(mut es, picked)
+            es.tabs[picked].private = !es.tabs[picked].private
+            // What was stored so far goes, and a note that is remembered again is written at the next save.
+            if es.tabs[picked].private { let _ = try std.sys.Fs.remove(note_file(es.dir, es.tabs[picked].meta.id)) }
+            es.tabs[picked].saved_rev = std.u64.MAX
+            engine_label_tab(es, picked)
+        }
+    } else if cmd == 170 { if h != 0u64 { let _ = engine_write_clipboard(h, es.tabs[picked].path) } }
+    else if cmd == 171 { native.Desktop.visit(wide(es.tabs[picked].path)) }
+    else if cmd == 172 || cmd == 173 || cmd == 455 {
+        let keep = es.tabs[picked].meta.id
+        let k = es.tabs.len()
+        while k > 0 {
+            k -= 1
+            let goes = if cmd == 455 { k == picked } else { es.tabs[k].meta.id != keep && !es.tabs[k].meta.pinned && (cmd == 172 || k > picked) }
+            if goes && !close_tab(mut es, k) { break }
+        }
+        engine_drop_accessible_ranges()
+        send_closed(es)
+        if es.tabs.is_empty() { let _ = engine_append_tab(mut es, Document {}) } else { engine_show(mut es, es.active) }
+    } else if cmd == 174 {
+        let name = std.text.trim(fetch(2) ?? "")
+        es.tabs[picked].meta.name = if name.is_empty() || name == es.tabs[picked].meta.title { .None } else { .Some(shorten(name, 60)) }
+        engine_label_tab(es, picked)
+    } else if cmd == 180 {
+        es.settings.take(fetch(2) ?? "")
+        engine_appearance(es)
+    } else if cmd == 183 {
+        // The scroll bar: the line to show at the top, in thousandths.
+        let to = native.ViewportHost.search_state(4)
+        es.tabs[i].vp.pan_to(.None)
+        es.tabs[i].vp.scroll_to_line(es.tabs[i].ed.buffer(), to / 1000u64)
+        let tall = es.tabs[i].vp.line_height_dip(es.tabs[i].ed.revision(), to / 1000u64)
+        es.tabs[i].vp.set_offsets(tall * (to % 1000u64).to_f64() / 1000.0, es.tabs[i].vp.scroll_state().scroll_x_dip())
+    } else if cmd == 181 {
+        native.Desktop.history(wide(find_notes(mut es, engine_read_search_field(2))))
+    } else if cmd == 182 {
+        let row = native.ViewportHost.search_state(3)
+        if row < es.found.len() {
+            let id = es.found[row]
+            for k in 0u64..es.tabs.len() { if es.tabs[k].meta.id == id { engine_show(mut es, k); return true } }
+            for k in 0u64..es.closed.len() { if es.closed[k].id == id { let _ = reopen_note(mut es, k); return true } }
+        }
+    } else if cmd == 184 {
+        clear_history(mut es)
+        native.Desktop.history(wide(find_notes(mut es, engine_read_search_field(2))))
+    } else { return false }
+    true
+}
+
+test "line tools take whole lines and keep the selection" {
+    let t = engine_tab_from_doc(Document { text: "b\na\nlast" })
+    let sel = Vec.new<engine.Selection>()
+    sel.push(engine.Selection.new(0u64, 3u64))
+    t.ed.set_selections(engine.SelectionSet.from_vec(move sel, 0u64))?
+    assert use_tool(mut t, 410)
+    assert t.ed.committed_text() == "a\nb\nlast"
+    assert t.ed.selected_text()? == "a\nb"
+    assert t.ed.undo()?
+    assert t.ed.committed_text() == "b\na\nlast"
+    assert !use_tool(mut t, 420)
+}
+test "marks, links and deleting a line" {
+    let t = engine_tab_from_doc(Document { text: "one\ntwo" })
+    t.ed.set_caret(5u64)?
+    drop_lines(mut t)
+    assert t.ed.committed_text() == "one"
+    t.ed.select_all()
+    put_mark(mut t, "**")
+    assert t.ed.committed_text() == "**one**"
+    put_mark(mut t, "**")
+    assert t.ed.committed_text() == "one"
+    put_link(mut t)
+    assert t.ed.committed_text() == "[one]()" && t.ed.primary_selection().head == 6u64
+}
+test "pinned notes come first and the open one stays open" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, native.Legacy } {
+        let es = test_session("p")
+        for s in ["a", "b", "c"] { test_note(mut es, s) }
+        es.active = 1
+        assert es.pin(2) == 0 && es.active == 2
+        assert es.pin(2) == 1 && es.active == 1
+        assert es.tabs[0].ed.committed_text() == "c" && es.tabs[1].ed.committed_text() == "b"
+    }
+}
+test "history search lists open and closed notes" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, native.Legacy } {
+        let es = test_session("p")
+        test_note(mut es, "stays\nthe আ word here")
+        test_note(mut es, "gone\nanother word")
+        close_note(mut es)?
+        store_all(mut es)?
+        assert find_notes(mut es, "word") == "stays\tthe আ word here\tOpen\t6\t4\ngone\tanother word\tjust now\t8\t4"
+        assert es.found == [1, 2] && find_notes(mut es, "zzz") == ""
+        assert count_text("one two\nআ") == "3 words, 9 characters" && ago(0, 7200) == "2 h ago"
+    }
+}
+test "settings from the panel" {
+    let s = Settings {}
+    s.take("Paper\nNord\n#14B8A6\nConsolas\n18\n1\n0")
+    assert s.light == "Paper" && s.accent == "#14B8A6" && s.font_size == 18.0 && s.numbers && !s.speed_up
+    s.take("broken")
+    assert s.dark == "Nord"
+}

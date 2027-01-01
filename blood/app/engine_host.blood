@@ -43,10 +43,17 @@ struct EngineSession {
     next_id: u64 = 1
     closed: Vec<Meta> = []
     settings: Settings = Settings {}
+    // history.json is out of date.
+    history_changed: bool = false
+    // The notes in the rows of the history panel.
+    found: Vec<u64> = []
+    // Words and characters of the shown note, for the status bar.
+    counts: str = ""
 }
 
 fn engine_tab_from_doc(move doc: Document) -> EngineTab {
     let syntax = engine.SyntaxCache.for_path(doc.path)
+    syntax.set_language(lang_for_path(doc.path))
     let ed = engine.Editor.from_str(move doc.text)
     if !doc.dirty { ed.mark_saved() }
     EngineTab {
@@ -180,7 +187,7 @@ fn store_engine_tab(mut tab: EngineTab, path: str) needs { std.sys.Fs, native.Le
     let bytes = encoded(doc)?
     std.sys.Fs.write_atomic(path, bytes)?
     tab.path = path.clone()
-    tab.syntax.set_language(engine.Language.from_path(path))
+    tab.syntax.set_language(lang_for_path(path))
     tab.fingerprint = std.hash.xxh64(bytes, 0)
     tab.unsaved_base = false
     tab.dirty = false
@@ -189,20 +196,25 @@ fn store_engine_tab(mut tab: EngineTab, path: str) needs { std.sys.Fs, native.Le
 
 fn engine_label_tab(es: EngineSession, i: u64) needs { native.Desktop } {
     let tab = es.tabs[i]
-    let name = tab.meta.label()
-    let title = if tab.dirty && !tab.path.is_empty() { "● $name" } else { name.clone() }
-    let info = tab.encoding.clone()
-    info.push("\t")
-    info.push(tab.eol)
+    let file = !tab.path.is_empty()
+    let bits = if tab.dirty && file { 1u64 } else { 0u64 }
+    if tab.meta.pinned { bits += 2u64 }
+    if tab.private { bits += 4u64 }
+    native.Desktop.face(i, bits)
+    // Encoding and line endings only matter for a file.
+    let info = if file { "${tab.encoding}\t${tab.eol}" } else { "\t" }
     let zoom = es.zoom
-    info.push("\t$zoom%")
-    native.Desktop.label(i, wide(title), wide(info))
+    info.push("\t$zoom%\t${es.counts}\t")
+    info.push(if tab.meta.lang is .Some(l) { lang_name(l) } else { lang_name(lang_from_name(tab.path) ?? "text") })
+    native.Desktop.label(i, wide(tab.meta.label()), wide(info))
     native.Desktop.tab_path(i, wide(tab.path))
 }
+fn engine_count(mut es: EngineSession) { if !es.tabs.is_empty() { es.counts = count_text(es.tabs[es.active].ed.committed_text()) } }
 
 fn engine_appearance(es: EngineSession) needs { native.Desktop } {
     let flags = if es.wrap { 1u64 } else { 0u64 }
     if es.pinned { flags += 2u64 }
+    send_look(es)
     native.Desktop.style(es.theme, es.zoom, flags)
 }
 
@@ -278,7 +290,7 @@ fn engine_draw_frame(mut es: EngineSession, h: u64, vis: engine.VisibleLineRange
     let total_lines = es.tabs[i].ed.line_count()
     let line_list = es.tabs[i].folds.collect_visible_lines(vis.first_line, vis.end_line)
     let n_vis = line_list.len().to_u32()
-    native.ViewportHost.set_chrome(h, 1, 1, total_lines)
+    native.ViewportHost.set_chrome(h, if es.settings.numbers { 1 } else { 0 }, if es.settings.numbers { 1 } else { 0 }, total_lines)
     if native.ViewportHost.begin_frame(h, rev, n_vis) == 0 { return }
 
     let prim_head = es.tabs[i].ed.primary_selection().head
@@ -426,10 +438,15 @@ fn engine_refresh(mut es: EngineSession, reveal: bool) needs { native.ViewportHo
         es.tabs[i].max_scroll_x = offsets[3].to_f64()
     }
 
+    let at = es.tabs[i].vp.scroll_state()
+    let tall = std.num.max(1.0, es.tabs[i].vp.line_height_dip(es.tabs[i].ed.revision(), at.top_line))
+    native.ViewportHost.page_at(at.top_line * 1000u64 + std.num.min(999u64, (at.sub_line_dip() / tall * 1000.0).to_u64()), es.tabs[i].ed.line_count())
+
     // Keep logical UTF-16 coordinates for IME and status.
     if caret_pos is .Some(cp) {
         native.ViewportHost.set_caret(h, cp.line, cp.col_utf16.to_u32())
         native.ViewportHost.status_cursor(cp.line + 1u64, cp.col_utf16 + 1u64, es.tabs[i].ed.selections().len())
+        native.ViewportHost.text_state((if prim.is_empty() { 0u64 } else { 1u64 }) + (if es.tabs[i].ed.buffer().byte_len() > 0u64 { 2u64 } else { 0u64 }))
     }
     match es.tabs[i].ed.composition_range() {
         .Some(cr) => {
@@ -490,6 +507,7 @@ fn engine_activate(mut es: EngineSession, i: u64) needs { native.Desktop, native
         engine_drop_accessible_ranges()
     }
     es.active = i
+    engine_count(mut es)
     native.Desktop.select(i)
     engine_label_tab(es, i)
     engine_sync_viewport(mut es)
@@ -1093,6 +1111,7 @@ fn run_engine(mut es: EngineSession, args: Vec<str>) needs { native.Desktop, nat
         let _ = native.Desktop.load(i, wide(""))
         engine_label_tab(es, i)
     }
+    send_closed(es)
     if !es.tabs.is_empty() {
         engine_show(mut es, selected)
     }
@@ -1137,7 +1156,7 @@ fn run_engine(mut es: EngineSession, args: Vec<str>) needs { native.Desktop, nat
             if cmd == 0 && (ok || message(1, "Quit anyway? Your latest edits would be lost.") == 6) { break }
             pending = !ok
             // The first line may have changed, and it is the title.
-            if ok && !es.tabs.is_empty() { engine_label_tab(es, es.active) }
+            if ok && !es.tabs.is_empty() { engine_count(mut es); engine_label_tab(es, es.active) }
             if pending { native.Desktop.schedule() }
             continue
         }
@@ -1190,19 +1209,11 @@ fn run_engine(mut es: EngineSession, args: Vec<str>) needs { native.Desktop, nat
             }
             native.Desktop.remove(i)
             engine_drop_accessible_ranges()
+            send_closed(es)
             if es.tabs.is_empty() && !engine_append_tab(mut es, Document {}) { return }
             engine_show(mut es, es.active)
         } else if cmd == 7 && !es.closed.is_empty() {
-            let m = es.closed[es.closed.len() - 1u64].clone()
-            m.closed = .None
-            if m.path is .Some(p) && es.find(p).is_some() { m.path = .None; m.dirty = false }
-            if native.Desktop.reserve() == 0 { warn("Could not open another tab."); continue }
-            let _ = native.Desktop.load(es.tabs.len(), wide(""))
-            let _ = es.closed.try_remove(es.closed.len() - 1u64)
-            let tab = stored_tab(move m)
-            tab.syntax.set_enabled(native.ViewportHost.prefs_highlight() != 0)
-            es.tabs.push(move tab)
-            engine_show(mut es, es.tabs.len() - 1u64)
+            let _ = reopen_note(mut es, es.closed.len() - 1u64)
         } else if cmd == 8 || cmd == 9 {
             let n = es.tabs.len()
             let next = if cmd == 8 { (i + 1u64) % n } else { (i + n - 1u64) % n }
@@ -1216,6 +1227,7 @@ fn run_engine(mut es: EngineSession, args: Vec<str>) needs { native.Desktop, nat
         else if cmd == 31 { es.zoom = std.num.max(50u64, es.zoom - 10u64) }
         else if cmd == 32 { es.zoom = 100u64 }
         else if cmd == 36 { es.theme = 7u64 }
+        else if cmd < 1000 && run_action(mut es, cmd) { if cmd >= 180 && cmd <= 184 { reveal = false } }
         else if cmd >= 70 && cmd <= 147 { reveal = engine_command(mut es, cmd) }
         else if cmd >= 200 && cmd <= 219 {
             es.tabs[i].encoding = legacy_name(cmd)

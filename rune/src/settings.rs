@@ -4,7 +4,7 @@ use super::*;
 /// A section, its name and picture, and what the search box finds in it.
 const PAGES: [(Panel, &str, &Icon, &[&str]); 6] = [
     (Panel::Settings, "Appearance", &ic::SUN, &["Mode: System, Light or Dark", "Light theme", "Dark theme", "Accent colour", "New theme (JSON)", "Themes folder", "Tabs or shelf"]),
-    (Panel::Editor, "Editor", &ic::CASE, &["Font", "Text size", "Zoom", "Word wrap", "Line numbers", "Check spelling"]),
+    (Panel::Editor, "Editor", &ic::CASE, &["Font", "Text size", "Zoom", "Word wrap", "Line numbers", "Check spelling", "Scrolling"]),
     (Panel::Notes, "Notes", &ic::NOTE, &["Where notes are saved", "Notes folder", "Clear history", "Reopen closed notes"]),
     (Panel::Types, "File types", &ic::FOLDER, &["Open files with tPad", "Open with", "Default app for text files", "File icons"]),
     (Panel::Keys, "Shortcuts", &ic::KEYS, &["Keyboard shortcuts"]),
@@ -76,6 +76,9 @@ fn editor(s: &App, l: &Look) -> El {
             card(l, &ic::JOIN, "Word wrap", "Long lines continue on the next row.", Some(switch(l, "Word wrap", s.set.wrap, |s| s.set.wrap ^= true))),
             card(l, &ic::SORT, "Line numbers", "Shown beside each line.", Some(switch(l, "Line numbers", s.set.numbers, |s| s.set.numbers ^= true))),
             card(l, &ic::SPELL, "Check spelling", "Uses the languages installed in Windows. Nothing is sent anywhere.", Some(switch(l, "Check spelling", s.set.spell, |s| s.set.spell ^= true)))]))
+        .child(section(l, "Scrolling", [
+            card(l, &ic::SPEED, "Speed up on long scrolls", "Keep the wheel turning and each notch goes further, up to four times.", Some(switch(l, "Speed up on long scrolls", s.set.speed_up, |s| s.set.speed_up ^= true))),
+            card(l, &ic::MOUSE, "Middle button", "Click it and move the mouse to scroll, or hold it and drag. Any click stops.", None)]))
 }
 fn show_folder(s: &mut App, d: &std::path::Path, tx: &mut Tx) { if tx.reveal_path(d).is_err() { s.say("Couldn't open the folder", Some(tx)) } }
 fn notes(s: &App, l: &Look) -> El {
