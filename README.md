@@ -93,12 +93,12 @@ Made-up notes: lists, JSON, logs, Bangla, long paragraphs. The large set is 34 M
 
 | | 30 tabs, 120 closed | 55 tabs, 400 closed |
 |---|---|---|
-| Text on screen | 90 ms | 91 ms |
+| Text on screen | 90 ms | 88 ms |
 | Memory when opened, and after visiting every tab | 66, 83 MB | 67, 100 MB |
 | Switching to the next tab | 14 ms | 19 ms |
-| A typed letter | 5.5 ms | 7.8 ms |
-| Searching every note, six letters typed | 125 ms | under 125 ms |
-| The longest the window didn't answer | 1 ms | 2 ms |
+| A typed letter | 5.5 ms | 5.1 ms |
+| Searching every note, six letters typed | 125 ms | 94 ms |
+| The longest the window didn't answer | 1 ms | 4 ms |
 
 ## Install
 
