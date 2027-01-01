@@ -1,0 +1,840 @@
+//! What tPad knows and does. No drawing here: the view is in `ui.rs`.
+use crate::{files::{self, Enc}, lang, store::{self, Hit, Index, Meta, Mode, Settings, Store}, textops as t, themes::{self, Theme}};
+use rune_kit::diff::{DiffMode, DiffState, FileDiff};
+use rune::{FileDialogOptions, Key, KeyEvent, LaunchArgs, TextEdit, Tx};
+use std::{collections::{HashMap, HashSet}, ops::Range, path::{Path, PathBuf}, sync::mpsc, time::Duration};
+
+pub const ANIM: f64 = 0.16;
+
+pub struct Note {
+    pub meta: Meta,
+    pub doc: TextEdit,
+    pub loaded: bool,
+    /// Kept in memory only.
+    pub temp: bool,
+    pub enc: Enc,
+    pub crlf: bool,
+    /// When it opened or started closing, while that is being animated.
+    pub born: Option<f64>,
+    pub dying: Option<f64>,
+}
+impl Note {
+    /// A file name for the language of this note, for colouring its comparison.
+    fn file_name(&self) -> String { match &self.meta.path { Some(p) => p.file_name().unwrap_or_default().to_string_lossy().into(), None => format!("note.{}", lang::ending(self.lang())) } }
+    pub fn title(&self) -> String { self.meta.label() }
+    pub fn lang(&self) -> &str { self.meta.lang.as_deref().unwrap_or("text") }
+    pub fn prose(&self) -> bool { matches!(self.lang(), "text" | "markdown") }
+}
+
+enum Job { Text(u64, String), Index(Box<Index>), Forget(u64), Done(mpsc::Sender<()>) }
+
+#[derive(Clone, PartialEq)]
+pub enum MenuKind { Editor, Tab(u64), Language }
+pub struct Spelling { pub range: Range<usize>, pub word: String, pub fixes: Vec<String> }
+pub struct OpenMenu { pub at: (f32, f32), pub kind: MenuKind, pub sub: Option<&'static str>, pub link: Option<String>, pub spelling: Option<Spelling> }
+#[derive(Clone, Copy, PartialEq)]
+pub enum Panel { History, Settings, Keys }
+#[derive(Clone, Copy, PartialEq)]
+pub enum Fix { Reload, KeepMine }
+pub struct Notice { pub text: String, pub fixes: Vec<(&'static str, Fix)>, pub until: Option<f64> }
+#[derive(Default)]
+pub struct Find { pub open: bool, pub replace: bool, pub q: TextEdit, pub with: TextEdit, pub case: bool, pub word: bool, pub hits: Vec<Range<usize>>, seen: Option<(u64, u64, String, bool, bool)> }
+#[derive(Default, Clone, Copy)]
+pub struct Counts { pub words: usize, pub chars: usize }
+
+pub struct App {
+    pub store: Store,
+    pub notes: Vec<Note>,
+    pub closed: Vec<Meta>,
+    pub active: u64,
+    next: u64,
+    pub set: Settings,
+    pub themes: Vec<Theme>,
+    pub menu: Option<OpenMenu>,
+    pub panel: Option<Panel>,
+    pub goto: Option<TextEdit>, pub rename: Option<(u64, TextEdit)>,
+    pub notice: Option<Notice>,
+    pub find: Find,
+    pub query: TextEdit,
+    pub texts: HashMap<u64, String>,
+    pub hits: Vec<Hit>,
+    pub clear_armed: bool,
+    /// Installed fonts, read when the font list is first opened.
+    pub fonts: Vec<String>,
+    pub font_list: bool,
+    pub font_q: TextEdit, pub accent_q: TextEdit,
+    pub counts: Counts, pub unspelled: HashMap<u64, (u64, Vec<Range<usize>>)>,
+    /// The comparison on screen: what is on each side. Its lines are in `diff`.
+    pub compare: Option<(String, String)>, pub diff: DiffState, pub column: bool,
+    counted: Option<(u64, u64)>,
+    dirty: HashSet<u64>,
+    since: Option<f64>,
+    due: f64,
+    writer: Option<mpsc::Sender<Job>>,
+    failed: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+    started: bool,
+    open_first: Vec<PathBuf>,
+}
+
+pub fn open() -> App { App::new(Store::open(), std::env::args_os().skip(1).map(PathBuf::from).filter(|p| p.is_file()).collect()) }
+
+pub fn saved_frame() -> Option<crate::store::Frame> { Store::open().load().settings.frame }
+
+impl App {
+    pub fn remember_frame(&mut self, f: crate::store::Frame, tx: &mut Tx) { if self.set.frame != Some(f) { self.set.frame = Some(f); self.mark(None, tx); } }
+    pub fn new(store: Store, open_first: Vec<PathBuf>) -> Self {
+        let ix = store.load();
+        let mut a = App {
+            themes: themes::builtin().into_iter().chain(themes::user(&store.dir.join("themes"))).collect(),
+            store, notes: vec![], closed: vec![], active: ix.active, next: ix.next, set: ix.settings,
+            menu: None, panel: None, goto: None, rename: None, notice: None, find: Find::default(), query: TextEdit::new(""), texts: HashMap::new(), hits: vec![],
+            clear_armed: false, fonts: vec![], font_list: false, font_q: TextEdit::new(""), accent_q: TextEdit::new(""), counts: Counts::default(), unspelled: HashMap::new(), compare: None, diff: DiffState::default(), column: false, counted: None, dirty: HashSet::new(), since: None, due: 0.0, writer: None,
+            failed: Default::default(), started: false, open_first,
+        };
+        a.find.q = TextEdit::new("");
+        a.find.with = TextEdit::new("");
+        for m in ix.notes { if m.closed.is_some() { a.closed.push(m) } else { a.notes.push(note(m)) } }
+        if a.notes.is_empty() { a.push_note(); a.notes[0].born = None; }
+        if !a.notes.iter().any(|n| n.meta.id == a.active) { a.active = a.notes[0].meta.id; }
+        a.load(a.active);
+        a.set.split = a.set.split.clamp(0.15, 0.85);
+        match a.set.beside { Some(b) if b != a.active && a.ix(b).is_some() => a.load(b), _ => a.set.beside = None }
+        a
+    }
+    fn push_note(&mut self) -> u64 {
+        let id = self.next;
+        self.next += 1;
+        let mut n = note(Meta { id, edited: store::now(), ..Meta::default() });
+        n.loaded = true;
+        self.notes.push(n);
+        id
+    }
+    pub fn ix(&self, id: u64) -> Option<usize> { self.notes.iter().position(|n| n.meta.id == id) }
+    pub fn cur(&self) -> &Note { self.notes.iter().find(|n| n.meta.id == self.active).expect("an active note") }
+    pub fn cur_mut(&mut self) -> &mut Note { let a = self.active; self.notes.iter_mut().find(|n| n.meta.id == a).expect("an active note") }
+    /// Open tabs, without the ones that are animating out.
+    pub fn live(&self) -> impl Iterator<Item = &Note> { self.notes.iter().filter(|n| n.dying.is_none()) }
+
+    /// Reads a note's text the first time it is shown, so launch only reads one.
+    fn load(&mut self, id: u64) {
+        let Some(i) = self.ix(id) else { return };
+        if self.notes[i].loaded { return; }
+        let text = self.store.text(id);
+        let n = &mut self.notes[i];
+        n.loaded = true;
+        match text {
+            Ok(s) => {
+                let mut c = n.meta.caret.min(s.len());
+                while !s.is_char_boundary(c) { c -= 1; }
+                n.doc = editor(s);
+                n.doc.set_caret(c);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => { let title = n.title(); self.say(format!("Couldn't read \u{201c}{title}\u{201d}: {e}"), None) }
+        }
+        if let Some(p) = self.notes[i].meta.path.clone() {
+            if let Ok((s, e)) = std::fs::read(&p).map_err(|_| ()).and_then(|b| files::decode(&b).map_err(|_| ())) { self.notes[i].enc = e; self.notes[i].crlf = files::is_crlf(&s); }
+        }
+    }
+    /// The note in a pane. The fallback is never drawn: a pane only exists while its note does.
+    pub fn doc(&mut self, id: u64) -> &mut TextEdit { match self.ix(id) { Some(i) => &mut self.notes[i].doc, None => &mut self.query } }
+    /// Makes the pane showing this note the active one, when typing or clicking moves there.
+    pub fn front(&mut self, id: u64, tx: &mut Tx) { if self.set.beside == Some(id) { self.show(id, tx) } }
+    /// Both panes' notes, left then right, while the window is split.
+    pub fn panes(&self) -> Option<(u64, u64)> { self.set.beside.map(|b| if self.set.beside_left { (b, self.active) } else { (self.active, b) }) }
+    pub fn open_beside(&mut self, id: u64, tx: &mut Tx) {
+        if id == self.active { let a = self.active; let Some(o) = self.live().map(|n| n.meta.id).find(|i| *i != a) else { return self.split(tx) }; self.show(o, tx); }
+        (self.set.beside, self.set.beside_left) = (Some(id), false);
+        self.load(id);
+        self.show(id, tx);
+        self.focus_editor(tx);
+    }
+    /// Splits the window with a new note on the right, or goes back to one pane.
+    pub fn split(&mut self, tx: &mut Tx) {
+        if self.set.beside.take().is_some() { self.mark(None, tx); return self.focus_editor(tx); }
+        let was = self.active;
+        self.new_note("", tx);
+        (self.set.beside, self.set.beside_left) = (Some(was), true);
+    }
+    /// Puts a comparison on screen. False when the texts are the same.
+    pub fn show_diff(&mut self, old: (&str, &str), new: (&str, &str), path: &str) -> bool {
+        let f = FileDiff::from_texts(path, old.1, new.1);
+        if f.hunks.is_empty() { return false; }
+        self.diff = DiffState::new(vec![f]);
+        self.diff.set_mode(if self.column { DiffMode::Unified } else { DiffMode::Split });
+        self.diff.set_wrap(self.set.wrap);
+        (self.menu, self.panel, self.goto, self.find.open) = (None, None, None, false);
+        self.compare = Some((old.0.into(), new.0.into()));
+        true
+    }
+    pub fn load_all(&mut self) { for id in self.live().map(|n| n.meta.id).collect::<Vec<_>>() { self.load(id) } self.refresh() }
+    fn compare_texts(&mut self, old: (String, String), new: (String, String), path: &str, tx: &mut Tx) {
+        if old.1.len().max(new.1.len()) > 8 << 20 { return self.say("These are too long to compare (8 MB at most)", Some(tx)); }
+        if !self.show_diff((&old.0, &old.1), (&new.0, &new.1), path) { return self.say(format!("{} and {} are the same", old.0, new.0), Some(tx)); }
+        tx.focus_when_shown("diff", false);
+    }
+    fn named(&self, id: u64) -> (String, String) { let n = &self.notes[self.ix(id).expect("an open note")]; (n.title(), n.doc.text.to_string()) }
+    /// Compares another note with this one. Split, they read left to right as on screen.
+    pub fn compare_with(&mut self, id: u64, tx: &mut Tx) {
+        self.load(id);
+        let (a, b) = self.panes().filter(|p| p.0 == id || p.1 == id).unwrap_or((id, self.active));
+        let (old, new, path) = (self.named(a), self.named(b), self.cur().file_name());
+        self.compare_texts(old, new, &path, tx);
+    }
+    pub fn compare_saved(&mut self, tx: &mut Tx) {
+        let n = self.cur();
+        let Some(p) = n.meta.path.clone() else { return };
+        match std::fs::read(&p).map_err(|e| e.to_string()).and_then(|b| files::decode(&b).map_err(|e| e.to_string())) {
+            Ok((s, _)) => { let (new, path) = (self.named(self.active), self.cur().file_name()); self.compare_texts(("Saved file".into(), files::to_lf(&s).to_string()), ("Your edits".into(), new.1), &path, tx) }
+            Err(e) => self.say(format!("Couldn't read the saved file: {e}"), Some(tx)),
+        }
+    }
+    pub fn compare_clipboard(&mut self, tx: &mut Tx) {
+        tx.read_clipboard(|s: &mut App, c, tx| {
+            let t = files::to_lf(c.text());
+            if t.is_empty() { return s.say("There's no text on the clipboard", Some(tx)); }
+            let (new, path) = (s.named(s.active), s.cur().file_name());
+            s.compare_texts(("Clipboard".into(), t.to_string()), new, &path, tx);
+        });
+    }
+    /// F8: the two panes, or a file with its saved copy.
+    pub fn compare_key(&mut self, tx: &mut Tx) {
+        if self.compare.take().is_some() { return self.focus_editor(tx); }
+        if let Some(b) = self.set.beside { self.compare_with(b, tx) } else if self.cur().meta.dirty { self.compare_saved(tx) } else { self.say("Split the window with Ctrl+\\ to compare two notes, or right-click a tab", Some(tx)) }
+    }
+    pub fn focus_editor(&self, tx: &mut Tx) { tx.focus_when_shown(format!("ed-{}", self.active), false); }
+    pub fn select(&mut self, id: u64, tx: &mut Tx) { self.show(id, tx); self.focus_editor(tx); }
+    /// Brings a note to the front, leaving the focus where it is.
+    fn show(&mut self, id: u64, tx: &mut Tx) {
+        if self.ix(id).is_none_or(|i| self.notes[i].dying.is_some()) { return; }
+        self.compare = None;
+        // Already in the other pane: that pane becomes the active one, and nothing moves.
+        if self.set.beside == Some(id) { self.set.beside = Some(self.active); self.set.beside_left ^= true; }
+        self.active = id;
+        self.load(id);
+        self.find.seen = None;
+        self.menu = None;
+        self.mark(None, tx);
+        self.check_disk(tx);
+    }
+    pub fn new_note(&mut self, text: &str, tx: &mut Tx) -> u64 {
+        let id = self.push_note();
+        let i = self.notes.len() - 1;
+        self.notes[i].born = Some(tx.clock());
+        if !text.is_empty() {
+            self.notes[i].doc = editor(text.into());
+            self.notes[i].meta.title = store::first_line(text);
+            self.notes[i].meta.lang = lang::guess(text).map(String::from);
+            self.mark(Some(id), tx);
+        }
+        tx.wake_after(Duration::from_millis(1));
+        tx.scroll_to_x("tabs", 1e6);
+        self.select(id, tx);
+        id
+    }
+    pub fn close(&mut self, id: u64, tx: &mut Tx) {
+        let Some(i) = self.ix(id) else { return };
+        if self.notes[i].dying.is_some() { return; }
+        self.notes[i].dying = Some(tx.clock());
+        tx.wake_after(Duration::from_secs_f64(ANIM + 0.01));
+        // Closing either pane leaves the other one on its own.
+        if let Some(b) = self.set.beside { if b == id { self.set.beside = None } else if self.active == id { self.select(b, tx); self.set.beside = None } }
+        if self.live().next().is_none() { self.new_note("", tx); }
+        if self.active == id {
+            let next = self.notes[i..].iter().find(|n| n.dying.is_none()).or_else(|| self.notes[..i].iter().rev().find(|n| n.dying.is_none())).unwrap().meta.id;
+            self.select(next, tx);
+        }
+        self.retire(i);
+        self.mark(None, tx);
+    }
+    /// Moves a closing note to history. Empty notes and notes that shouldn't be remembered just go.
+    fn retire(&mut self, i: usize) {
+        let n = &mut self.notes[i];
+        let id = n.meta.id;
+        if n.temp || (n.loaded && n.doc.text.trim().is_empty() && n.meta.path.is_none()) { self.dirty.remove(&id); self.job(Job::Forget(id)); return; }
+        n.meta.closed = Some(store::now());
+        if n.loaded { n.meta.caret = n.doc.range().0; }
+        let m = n.meta.clone();
+        if self.dirty.remove(&id) { let s = self.notes[i].doc.text.to_string(); self.job(Job::Text(id, s)); }
+        self.closed.push(m);
+    }
+    pub fn reopen(&mut self, id: Option<u64>, tx: &mut Tx) {
+        let id = id.or_else(|| self.closed.iter().max_by_key(|m| (m.closed, m.id)).map(|m| m.id));
+        let Some(id) = id else { return };
+        if self.ix(id).is_some_and(|i| self.notes[i].dying.is_none()) { return self.select(id, tx); }
+        let Some(c) = self.closed.iter().position(|m| m.id == id) else { return };
+        let mut m = self.closed.remove(c);
+        m.closed = None;
+        // It may still be animating out, with its text only now being written: take it back as it is.
+        if let Some(i) = self.ix(id) { self.notes[i].dying = None; self.notes[i].meta = m; }
+        else { let mut n = note(m); n.born = Some(tx.clock()); self.notes.push(n); tx.wake_after(Duration::from_millis(1)); }
+        self.select(id, tx);
+    }
+    pub fn close_many(&mut self, ids: Vec<u64>, tx: &mut Tx) { for id in ids { self.close(id, tx); } }
+    pub fn others(&self, id: u64, right_only: bool) -> Vec<u64> {
+        let at = self.live().position(|n| n.meta.id == id).unwrap_or(0);
+        self.live().enumerate().filter(|(i, n)| n.meta.id != id && !n.meta.pinned && (!right_only || *i > at)).map(|(_, n)| n.meta.id).collect()
+    }
+    pub fn pin(&mut self, id: u64, tx: &mut Tx) {
+        let Some(i) = self.ix(id) else { return };
+        self.notes[i].meta.pinned ^= true;
+        self.notes.sort_by_key(|n| !n.meta.pinned);
+        self.mark(None, tx);
+    }
+    pub fn duplicate(&mut self, id: u64, tx: &mut Tx) {
+        self.load(id);
+        let Some(i) = self.ix(id) else { return };
+        let (s, l, name, temp) = (self.notes[i].doc.text.to_string(), self.notes[i].meta.lang.clone(), self.notes[i].title(), self.notes[i].temp);
+        let new = self.new_note(&s, tx);
+        let n = self.cur_mut();
+        (n.meta.lang, n.meta.name) = (l, Some(format!("{name} copy")));
+        if temp { self.set_temp(new, true, tx); }
+    }
+    pub fn step_tab(&mut self, back: bool, tx: &mut Tx) { let id = self.beside(back); self.select(id, tx) }
+    fn beside(&self, back: bool) -> u64 {
+        let ids: Vec<u64> = self.live().map(|n| n.meta.id).collect();
+        let at = ids.iter().position(|i| *i == self.active).unwrap_or(0);
+        ids[(at + if back { ids.len() - 1 } else { 1 }) % ids.len()]
+    }
+    pub fn set_temp(&mut self, id: u64, on: bool, tx: &mut Tx) {
+        let Some(i) = self.ix(id) else { return };
+        self.notes[i].temp = on;
+        if on { self.dirty.remove(&id); self.job(Job::Forget(id)); self.mark(None, tx); } else { self.mark(Some(id), tx); }
+    }
+    pub fn rename_start(&mut self, id: u64, tx: &mut Tx) {
+        let Some(i) = self.ix(id) else { return };
+        let name = self.notes[i].title();
+        let mut e = TextEdit::new(name.clone());
+        e.set_selection(0, name.len());
+        self.rename = Some((id, e));
+        tx.focus_when_shown("rename", false);
+    }
+    pub fn rename_end(&mut self, keep: bool, tx: &mut Tx) {
+        let Some((id, e)) = self.rename.take() else { return };
+        if keep && let Some(i) = self.ix(id) { let s = e.text.trim().to_string(); self.notes[i].meta.name = (!s.is_empty()).then_some(s); }
+        self.mark(None, tx);
+        self.focus_editor(tx);
+    }
+
+    // Editing
+    pub fn edit(&mut self, r: Range<usize>, with: &str, select: Option<(usize, usize)>, tx: &mut Tx) {
+        let d = &mut self.cur_mut().doc;
+        d.undo_group(|d| { d.set_selection(r.start, r.end); d.insert(with); });
+        if let Some((a, b)) = select { d.set_selection(a, b); }
+        self.changed(tx);
+    }
+    /// The note's text changed: refresh its title and have it written soon.
+    pub fn changed(&mut self, tx: &mut Tx) {
+        let id = self.active;
+        let n = self.cur_mut();
+        n.meta.title = store::first_line(&n.doc.text);
+        n.meta.edited = store::now();
+        n.meta.dirty = n.meta.path.is_some();
+        self.mark(Some(id), tx);
+    }
+    fn mark(&mut self, id: Option<u64>, tx: &mut Tx) {
+        if let Some(id) = id && self.ix(id).is_some_and(|i| !self.notes[i].temp) { self.dirty.insert(id); }
+        let now = tx.clock();
+        let since = *self.since.get_or_insert(now);
+        self.due = (now + 0.25).min(since + 0.7);
+        tx.wake_at(self.due);
+    }
+    /// Edits that the writer hasn't been handed yet.
+    pub fn saving(&self, id: u64) -> bool { self.dirty.contains(&id) && self.ix(id).is_some_and(|i| self.notes[i].meta.path.is_none()) }
+    pub fn mark_settings(&mut self, tx: &mut Tx) { self.mark(None, tx); }
+    fn job(&mut self, j: Job) {
+        let tx = self.writer.get_or_insert_with(|| {
+            let (tx, rx) = mpsc::channel::<Job>();
+            let store = Store { dir: self.store.dir.clone() };
+            let failed = self.failed.clone();
+            std::thread::spawn(move || {
+                while let Ok(first) = rx.recv() {
+                    // Only the newest version of each thing needs writing.
+                    let (mut texts, mut index, mut done) = (HashMap::new(), None, vec![]);
+                    for j in std::iter::once(first).chain(rx.try_iter()) {
+                        match j {
+                            Job::Text(id, s) => { texts.insert(id, Some(s)); }
+                            Job::Forget(id) => { texts.insert(id, None); }
+                            Job::Index(i) => index = Some(i),
+                            Job::Done(d) => done.push(d),
+                        }
+                    }
+                    let mut err = None;
+                    for (id, s) in texts { match s { Some(s) => if let Err(e) = store.save_text(id, &s) { err = Some(e) }, None => store.forget(id) } }
+                    if let Some(i) = index && let Err(e) = store.save_index(&i) { err = Some(e); }
+                    if let Some(e) = err { *failed.lock().unwrap() = Some(e.to_string()); }
+                    for d in done { let _ = d.send(()); }
+                }
+            });
+            tx
+        });
+        let _ = tx.send(j);
+    }
+    fn index(&self) -> Index {
+        let open = self.live().filter(|n| !n.temp).map(|n| { let mut m = n.meta.clone(); if n.loaded { m.caret = n.doc.range().0; } m });
+        Index { next: self.next, active: self.active, notes: open.chain(self.closed.iter().cloned()).collect(), settings: self.set.clone() }
+    }
+    pub fn flush(&mut self) {
+        for id in std::mem::take(&mut self.dirty) { if let Some(i) = self.ix(id) { let s = self.notes[i].doc.text.to_string(); self.job(Job::Text(id, s)); } }
+        let ix = Box::new(self.index());
+        self.job(Job::Index(ix));
+        self.since = None;
+    }
+    /// Writes everything and waits for it, before the window goes.
+    pub fn finish(&mut self) {
+        self.flush();
+        let (tx, rx) = mpsc::channel();
+        self.job(Job::Done(tx));
+        let _ = rx.recv_timeout(Duration::from_secs(5));
+    }
+    pub fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let mut hit = false;
+        if !self.started {
+            self.started = true;
+            for p in std::mem::take(&mut self.open_first) { self.open_path(&p, tx); }
+            self.focus_editor(tx);
+            hit = true;
+        }
+        for n in &mut self.notes { if n.born.is_some_and(|b| now > b) { n.born = None; hit = true; } }
+        let before = self.notes.len();
+        self.notes.retain(|n| n.dying.is_none_or(|d| now < d + ANIM));
+        hit |= before != self.notes.len();
+        if self.since.is_some() && now >= self.due { self.flush(); }
+        if let Some(e) = self.failed.lock().unwrap().take() { self.notice = Some(Notice { text: format!("Couldn't save your notes: {e}"), fixes: vec![], until: None }); hit = true; }
+        if self.notice.as_ref().is_some_and(|n| n.until.is_some_and(|u| now >= u)) { self.notice = None; hit = true; }
+        self.refresh();
+        hit
+    }
+    /// Brings the counts and find results up to date with the text.
+    pub fn refresh(&mut self) {
+        let n = self.cur();
+        let (id, rev) = (n.meta.id, n.doc.content_revision());
+        if self.counted != Some((id, rev)) {
+            self.counts = Counts { words: t::count_words(&n.doc.text), chars: n.doc.text.chars().count() };
+            self.counted = Some((id, rev));
+        }
+        for id in [Some(self.active), self.set.beside].into_iter().flatten() {
+            let Some(n) = self.ix(id).map(|i| &self.notes[i]) else { continue };
+            let rev = n.doc.content_revision();
+            if self.unspelled.get(&id).is_none_or(|u| u.0 != rev) {
+                let skip = if n.prose() { t::unspelled(&n.doc.text, has_dictionary) } else { vec![] };
+                self.unspelled.insert(id, (rev, skip));
+            }
+        }
+        if self.find.open {
+            let key = (id, rev, self.find.q.text.to_string(), self.find.case, self.find.word);
+            if self.find.seen.as_ref() != Some(&key) { self.find.hits = t::find(&self.cur().doc.text, &key.2, key.3, key.4); self.find.seen = Some(key); }
+        }
+    }
+    pub fn say(&mut self, text: impl Into<String>, tx: Option<&mut Tx>) {
+        let until = tx.map(|tx| { tx.wake_after(Duration::from_millis(5050)); tx.clock() + 5.0 });
+        self.notice = Some(Notice { text: text.into(), fixes: vec![], until });
+    }
+
+    /// Runs a text tool on the selection, or on the whole note when nothing is selected.
+    pub fn apply(&mut self, whole_lines: bool, f: impl FnOnce(&str) -> Result<String, String>, tx: &mut Tx) {
+        let d = &self.cur().doc;
+        let (a, b) = d.range();
+        let r = if a == b { 0..d.text.len() } else if whole_lines { t::line_block(&d.text, a..b) } else { a..b };
+        match f(&d.text[r.clone()]) {
+            Ok(s) => { let sel = (a != b).then_some((r.start, r.start + s.len())); if s != d.text[r.clone()] { self.edit(r, &s, sel, tx); } }
+            Err(e) => self.say(e, Some(tx)),
+        }
+        self.focus_editor(tx);
+    }
+    pub fn wrap(&mut self, mark: &str, tx: &mut Tx) {
+        let d = &self.cur().doc;
+        let (a, b) = d.range();
+        if a == b { let at = a + mark.len(); return self.edit(a..b, &format!("{mark}{mark}"), Some((at, at)), tx); }
+        self.apply(false, |s| Ok(t::wrap(s, mark)), tx);
+    }
+    pub fn link(&mut self, tx: &mut Tx) {
+        let d = &self.cur().doc;
+        let (a, b) = d.range();
+        let s = d.selected().to_string();
+        let url = s.starts_with("http://") || s.starts_with("https://");
+        let (with, caret) = if url { (format!("[]({s})"), a + 1) } else { (format!("[{s}]()"), a + s.len() + 3) };
+        self.edit(a..b, &with, Some((caret, caret)), tx);
+    }
+    pub fn task(&mut self, tx: &mut Tx) {
+        let d = &self.cur().doc;
+        let (a, _) = d.range();
+        let e = t::toggle_task(&d.text, a);
+        let caret = if e.range.len() == 1 { a } else { e.range.start + e.with.len() };
+        self.edit(e.range, &e.with, Some((caret, caret)), tx);
+    }
+    pub fn cut(&mut self, tx: &mut Tx) { let (a, b) = self.cur().doc.range(); tx.copy(self.cur().doc.selected()); self.edit(a..b, "", None, tx); }
+    pub fn paste(&mut self, tx: &mut Tx) {
+        tx.read_clipboard(|s: &mut App, c, tx| {
+            let text = files::to_lf(c.text());
+            if text.is_empty() { return s.say("There's no text to paste", Some(tx)); }
+            s.guess(&text);
+            let (a, b) = s.cur().doc.range();
+            s.edit(a..b, &text, None, tx);
+        });
+    }
+    /// Text landing in an empty note may say what language it is.
+    pub fn guess(&mut self, text: &str) { let n = self.cur_mut(); if n.meta.lang.is_none() && n.doc.text.trim().is_empty() { n.meta.lang = lang::guess(text).map(String::from); } }
+
+    // Files
+    pub fn open_dialog(&mut self, tx: &mut Tx) {
+        tx.pick_files(FileDialogOptions { title: "Open".into(), ..Default::default() }, |s: &mut App, r, tx| match r {
+            Ok(Some(v)) => for h in v { if let Some(p) = h.path() { s.open_path(p, tx) } },
+            Ok(None) => {}
+            Err(e) => s.say(format!("Couldn't show the Open window: {e}"), Some(tx)),
+        });
+    }
+    pub fn open_path(&mut self, p: &Path, tx: &mut Tx) {
+        let p = std::path::absolute(p).unwrap_or_else(|_| p.into());
+        let known = self.live().find(|n| n.meta.path.as_ref() == Some(&p)).map(|n| n.meta.id);
+        if let Some(id) = known { return self.select(id, tx); }
+        let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let b = match std::fs::read(&p) { Ok(b) => b, Err(e) => return self.say(format!("Couldn't open {name}: {e}"), Some(tx)) };
+        let (s, enc) = match files::decode(&b) { Ok(x) => x, Err(e) => return self.say(format!("{name} wasn't opened. {e}"), Some(tx)) };
+        let blank = { let n = self.cur(); n.loaded && n.doc.text.is_empty() && n.meta.path.is_none() && n.meta.name.is_none() && !n.temp };
+        let id = if blank { self.active } else { self.new_note("", tx) };
+        let n = self.cur_mut();
+        n.crlf = files::is_crlf(&s);
+        n.enc = enc;
+        n.doc = editor(files::to_lf(&s));
+        n.meta.title = store::first_line(&s);
+        n.meta.lang = lang::from_name(&name).map(String::from);
+        n.meta.disk = files::hash(&b);
+        n.meta.path = Some(p);
+        self.mark(Some(id), tx);
+    }
+    pub fn save(&mut self, save_as: bool, tx: &mut Tx) {
+        let n = self.cur();
+        let id = n.meta.id;
+        if let (Some(p), false) = (n.meta.path.clone(), save_as) { return self.write_file(id, p, false, tx); }
+        let ext = match n.lang() { "text" => "txt", "markdown" => "md", "js" => "js", "ts" => "ts", "python" => "py", "rust" => "rs", "powershell" => "ps1", "env" => "env", l => l };
+        let title: String = n.title().chars().filter(|c| !"\\/:*?\"<>|".contains(*c) && !c.is_control()).collect();
+        let name = if n.meta.path.is_some() || title.ends_with(&format!(".{ext}")) { title } else { format!("{}.{ext}", title.trim().trim_end_matches('.')) };
+        let o = FileDialogOptions { title: "Save as".into(), file_name: Some(name), ..Default::default() };
+        tx.pick_save_file(o, move |s: &mut App, r, tx| match r {
+            Ok(Some(h)) => if let Some(p) = h.path() { s.write_file(id, p.to_path_buf(), true, tx) },
+            Ok(None) => {}
+            Err(e) => s.say(format!("Couldn't show the Save window: {e}"), Some(tx)),
+        });
+    }
+    /// `chosen` means the user just picked this file in the Save dialog, which already asked about replacing it.
+    fn write_file(&mut self, id: u64, p: PathBuf, chosen: bool, tx: &mut Tx) {
+        let Some(i) = self.ix(id) else { return };
+        let n = &self.notes[i];
+        let old = std::fs::read(&p);
+        if !chosen && old.as_ref().is_ok_and(|b| files::hash(b) != n.meta.disk) { return self.conflict(); }
+        let old = if n.meta.path.as_ref() == Some(&p) { old.ok().and_then(|b| files::decode(&b).ok()).map_or(String::new(), |x| x.0) } else { String::new() };
+        let bytes = files::encode(&files::restore_eol(&old, &n.doc.text, n.crlf), n.enc);
+        let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        match files::write_atomic(&p, &bytes) {
+            Ok(()) => {
+                let n = &mut self.notes[i];
+                n.meta.disk = files::hash(&bytes);
+                n.meta.dirty = false;
+                if n.meta.path.as_ref() != Some(&p) { if let Some(l) = lang::from_name(&name) { n.meta.lang = Some(l.into()); } n.meta.path = Some(p); n.meta.name = None; }
+                self.mark(Some(id), tx);
+                self.say(format!("Saved {name}"), Some(tx));
+            }
+            Err(e) => self.say(format!("Couldn't save {name}: {e}. The file on disk is unchanged"), None),
+        }
+    }
+    fn conflict(&mut self) {
+        self.notice = Some(Notice { text: format!("{} was changed by another program", self.cur().title()), fixes: vec![("Load their version", Fix::Reload), ("Keep mine", Fix::KeepMine)], until: None });
+    }
+    /// Looks for changes another program made to the active file.
+    pub fn check_disk(&mut self, tx: &mut Tx) {
+        let n = self.cur();
+        let Some(b) = n.meta.path.as_ref().and_then(|p| std::fs::read(p).ok()) else { return };
+        if files::hash(&b) == n.meta.disk { return; }
+        if n.meta.dirty { self.conflict() } else { self.fix(Fix::Reload, tx) }
+    }
+    pub fn fix(&mut self, f: Fix, tx: &mut Tx) {
+        self.notice = None;
+        let Some(b) = self.cur().meta.path.as_ref().and_then(|p| std::fs::read(p).ok()) else { return };
+        let id = self.active;
+        let n = self.cur_mut();
+        if f == Fix::Reload {
+            let Ok((s, enc)) = files::decode(&b) else { return self.say("The new version isn't text tPad can read, so yours was kept", Some(tx)) };
+            let c = n.doc.range().0;
+            (n.enc, n.crlf) = (enc, files::is_crlf(&s));
+            n.doc.replace_text_recorded(files::to_lf(&s));
+            let mut c = c.min(n.doc.text.len());
+            while !n.doc.text.is_char_boundary(c) { c -= 1; }
+            n.doc.set_caret(c);
+            n.meta.dirty = false;
+        }
+        n.meta.disk = files::hash(&b);
+        self.mark(Some(id), tx);
+    }
+
+    // History and find
+    pub fn toggle_panel(&mut self, p: Panel, tx: &mut Tx) {
+        self.menu = None;
+        self.clear_armed = false;
+        self.font_list = false;
+        self.panel = if self.panel == Some(p) { None } else { Some(p) };
+        match self.panel {
+            Some(Panel::History) => {
+                self.show_history();
+                tx.focus_when_shown("history-q", false);
+            }
+            None => { self.texts.clear(); self.focus_editor(tx) }
+            _ => {}
+        }
+    }
+    pub fn show_history(&mut self) {
+        self.panel = Some(Panel::History);
+        let ids: Vec<u64> = self.closed.iter().map(|m| m.id).chain(self.notes.iter().filter(|n| !n.loaded).map(|n| n.meta.id)).collect();
+        for id in ids { if !self.texts.contains_key(&id) && let Ok(s) = self.store.text(id) { self.texts.insert(id, s); } }
+        self.query = TextEdit::new("");
+        self.search();
+    }
+    pub fn search(&mut self) {
+        let mut all: Vec<Meta> = vec![];
+        for n in self.notes.iter().filter(|n| n.dying.is_none()) { if n.loaded { self.texts.insert(n.meta.id, n.doc.text.to_string()); } all.push(n.meta.clone()); }
+        all.extend(self.closed.iter().cloned());
+        self.hits = store::search(&all, &self.texts, self.query.text.trim());
+    }
+    pub fn clear_history(&mut self, tx: &mut Tx) {
+        if !self.clear_armed { self.clear_armed = true; return; }
+        self.clear_armed = false;
+        for m in std::mem::take(&mut self.closed) { self.job(Job::Forget(m.id)); self.texts.remove(&m.id); }
+        self.search();
+        self.mark(None, tx);
+    }
+    pub fn open_find(&mut self, replace: bool, tx: &mut Tx) {
+        let s = self.cur().doc.selected().to_string();
+        if !s.is_empty() && !s.contains('\n') { self.find.q = TextEdit::new(s.clone()); }
+        let n = self.find.q.text.len();
+        self.find.q.set_selection(0, n);
+        (self.find.open, self.find.replace) = (true, replace);
+        self.refresh();
+        tx.focus_when_shown("find-q", false);
+    }
+    pub fn close_find(&mut self, tx: &mut Tx) { self.find.open = false; self.focus_editor(tx); }
+    pub fn hit_at(&self) -> Option<usize> { let (a, b) = self.cur().doc.range(); self.find.hits.iter().position(|h| h.start == a && h.end == b) }
+    pub fn show_hit(&mut self, i: usize, tx: &mut Tx) {
+        let Some(r) = self.find.hits.get(i).cloned() else { return };
+        self.cur_mut().doc.set_selection(r.start, r.end);
+        tx.select_text(format!("ed-{}", self.active), r);
+    }
+    pub fn find_step(&mut self, back: bool, tx: &mut Tx) {
+        self.refresh();
+        let (a, b) = self.cur().doc.range();
+        let h = &self.find.hits;
+        let to = if back { h.iter().rev().find(|h| h.end <= a && h.start < a).or(h.last()) } else { h.iter().find(|h| h.start >= b && (h.start, h.end) != (a, b)).or(h.first()) };
+        if let Some(i) = to.and_then(|r| h.iter().position(|x| x == r)) { self.show_hit(i, tx); }
+    }
+    pub fn replace_one(&mut self, tx: &mut Tx) {
+        self.refresh();
+        if let Some(i) = self.hit_at() { let (r, w) = (self.find.hits[i].clone(), self.find.with.text.to_string()); self.edit(r, &w, None, tx); }
+        self.find_step(false, tx);
+    }
+    pub fn replace_all(&mut self, tx: &mut Tx) {
+        self.refresh();
+        let n = self.find.hits.len();
+        if n == 0 { return; }
+        let (s, w) = (&self.cur().doc.text, &self.find.with.text);
+        let mut out = String::with_capacity(s.len());
+        let mut at = 0;
+        for h in &self.find.hits { out.push_str(&s[at..h.start]); out.push_str(w); at = h.end; }
+        out.push_str(&s[at..]);
+        let all = 0..s.len();
+        self.edit(all, &out, Some((0, 0)), tx);
+        self.say(format!("Replaced {n}"), Some(tx));
+    }
+    pub fn google(&mut self, tx: &mut Tx) {
+        let q: String = t::one_line(self.cur().doc.selected()).chars().take(300).collect();
+        if let Err(e) = tx.open_url(&format!("https://www.google.com/search?q={}", t::url_encode(&q))) { self.say(format!("Couldn't open your browser: {e:?}"), Some(tx)); }
+    }
+    pub fn open_menu(&mut self, at: (f32, f32), kind: MenuKind) {
+        let (mut link, mut spelling) = (None, None);
+        if kind == MenuKind::Editor {
+            let n = self.cur();
+            let (a, b) = n.doc.range();
+            link = t::link_at(&n.doc.text, a).map(|r| n.doc.text[r].to_string());
+            if self.set.spell && n.prose() && link.is_none() && !self.unspelled.get(&self.active).is_some_and(|u| u.1.iter().any(|r| r.contains(&a))) {
+                let l = t::line_range(&n.doc.text, a);
+                if let Some((s, e)) = rune::spell::misspelled_at(&n.doc.text[l.clone()], a - l.start) {
+                    let r = l.start + s..l.start + e;
+                    if (a == b && r.contains(&a)) || (a..b) == r { let word = n.doc.text[r.clone()].to_string(); spelling = Some(Spelling { fixes: rune::spell::suggest(&word).into_iter().take(5).collect(), word, range: r }); }
+                }
+            }
+        }
+        self.menu = Some(OpenMenu { at, kind, sub: None, link, spelling });
+    }
+    pub fn zoom(&mut self, by: f32, tx: &mut Tx) {
+        self.set.zoom = if by == 0.0 { 1.0 } else { ((self.set.zoom + by) * 10.0).round().clamp(5.0, 40.0) / 10.0 };
+        self.mark(None, tx);
+    }
+    pub fn font_size(&mut self, by: f32, tx: &mut Tx) { self.set.font_size = (self.set.font_size + by).clamp(9.0, 32.0); self.mark(None, tx); }
+    pub fn toggle_fonts(&mut self, tx: &mut Tx) {
+        self.font_list ^= true;
+        if self.fonts.is_empty() { self.fonts = crate::fonts::installed(); }
+        self.font_q = TextEdit::new("");
+        if self.font_list { tx.focus_when_shown("font-q", false); }
+    }
+    pub fn theme(&self, system_dark: bool) -> &Theme {
+        let dark = match self.set.mode { Mode::System => system_dark, Mode::Light => false, Mode::Dark => true };
+        let want = if dark { &self.set.dark } else { &self.set.light };
+        self.themes.iter().find(|t| t.dark() == dark && &t.name == want).or_else(|| self.themes.iter().find(|t| t.dark() == dark)).expect("built-in themes")
+    }
+
+    /// The theme as shown: with the accent from settings, if one is set.
+    pub fn shown(&self, system_dark: bool, windows: [u8; 3]) -> std::borrow::Cow<'_, Theme> {
+        let t = self.theme(system_dark);
+        match if self.set.accent == "windows" { Some(windows) } else { crate::themes::hex(&self.set.accent) } { Some(a) => std::borrow::Cow::Owned(t.with_accent(a)), None => std::borrow::Cow::Borrowed(t) }
+    }
+
+    // Keys
+    /// Editing keys, before the editor sees them.
+    pub fn editor_key(&mut self, e: &KeyEvent, tx: &mut Tx) -> bool {
+        let m = e.mods;
+        let d = &self.cur().doc;
+        let (a, b) = d.range();
+        match &e.key {
+            Key::Enter if m.cmd => { self.task(tx); true }
+            Key::Enter if !m.shift && !m.alt && a == b && self.cur().prose() => match t::list_enter(&d.text, a) {
+                Some(x) => { let c = x.range.start + x.with.len(); self.edit(x.range, &x.with, Some((c, c)), tx); true }
+                None => false,
+            },
+            Key::Up | Key::Down if m.alt && !m.cmd => {
+                let up = e.key == Key::Up;
+                if m.shift { self.double_line(up, tx) } else if let Some((x, by)) = t::move_lines(&d.text, a..b, up) {
+                    let to = |p: usize| (p as isize + by) as usize;
+                    let sel = (to(a), to(b));
+                    self.edit(x.range, &x.with, Some(sel), tx);
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+    fn double_line(&mut self, up: bool, tx: &mut Tx) {
+        let d = &self.cur().doc;
+        let (a, b) = d.range();
+        let r = t::line_block(&d.text, a..b);
+        let s = format!("{}\n", &d.text[r.clone()]);
+        let by = if up { 0 } else { s.len() };
+        self.edit(r.start..r.start, &s, Some((a + by, b + by)), tx);
+    }
+    fn cut_line(&mut self, tx: &mut Tx) {
+        let d = &self.cur().doc;
+        let (a, b) = d.range();
+        let mut r = t::line_block(&d.text, a..b);
+        // Take one line break with it: the one after, or the one before on the last line.
+        if r.end < d.text.len() { r.end += 1 } else if r.start > 0 { r.start -= 1 }
+        let at = r.start;
+        self.edit(r, "", Some((at, at)), tx);
+    }
+    pub fn stamp(&mut self, tx: &mut Tx) { let (a, b) = self.cur().doc.range(); self.edit(a..b, &date_time(), None, tx); self.focus_editor(tx) }
+    pub fn copy_block(&mut self, tx: &mut Tx) { let n = self.cur(); let l = if n.prose() { "" } else { n.lang() }; tx.copy(t::code_block(n.doc.selected(), l)) }
+    fn tab_name(&self, id: u64) -> String { format!("{}-{id}", if self.set.shelf { "row" } else { "tab" }) }
+    /// Keys on a focused tab: arrows step through the notes, Enter goes back to the page.
+    pub fn tab_key(&mut self, e: &KeyEvent, tx: &mut Tx) -> bool {
+        match e.key {
+            Key::Left | Key::Up | Key::Right | Key::Down => { let id = self.beside(matches!(e.key, Key::Left | Key::Up)); self.show(id, tx); self.cur_mut().doc.focused = false; tx.focus(self.tab_name(self.active), true) }
+            Key::Enter => self.focus_editor(tx),
+            Key::Text(ref s) if s == " " => self.focus_editor(tx),
+            Key::Delete => { self.close(self.active, tx); self.cur_mut().doc.focused = false; tx.focus(self.tab_name(self.active), true) }
+            _ => return false,
+        }
+        true
+    }
+    fn on_page(&self, tx: &Tx) -> bool { tx.focused().is_none_or(|k| k.contains("ed-")) }
+    /// The Menu key and Shift+F10: the page's menu, at the caret. Elsewhere the focused element opens its own.
+    fn menu_by_key(&mut self, tx: &mut Tx) {
+        let id = self.active;
+        let at = self.cur().doc.range().1;
+        tx.text_caret_geometry(format!("ed-{id}"), at, rune::text::Affinity::Downstream, |s: &mut App, g, _| { let p = g.map_or((80.0, 80.0), |g| (g.rect[0], g.rect[1] + g.rect[3] + 4.0)); s.open_menu(p, MenuKind::Editor) });
+    }
+    pub fn goto_end(&mut self, go: bool, tx: &mut Tx) {
+        let Some(g) = self.goto.take() else { return };
+        if go && let Ok(n) = g.text.trim().parse::<usize>() {
+            let d = &mut self.cur_mut().doc;
+            let at = d.line_range(n.clamp(1, d.line_of_byte(d.text.len()) + 1) - 1).start;
+            d.set_selection(at, at);
+        }
+        self.focus_editor(tx);
+    }
+    /// Shortcuts that work wherever the focus is.
+    pub fn key(&mut self, e: &KeyEvent, tx: &mut Tx) -> bool {
+        let (m, sh) = (e.mods, e.mods.shift);
+        match &e.key {
+            Key::Escape if self.menu.is_some() => self.menu = None,
+            Key::Escape if self.rename.is_some() => self.rename_end(false, tx),
+            Key::Escape if self.panel.is_some() => { let p = self.panel.unwrap(); self.toggle_panel(p, tx) }
+            Key::Escape if self.compare.is_some() => { self.compare = None; self.focus_editor(tx) }
+            Key::Function(8) => self.compare_key(tx),
+            Key::Function(7) => { self.diff.next_hunk(!sh, tx); }
+            Key::Escape if self.goto.is_some() => self.goto_end(false, tx),
+            Key::Escape if self.find.open => self.close_find(tx),
+            Key::Tab if m.ctrl => self.step_tab(sh, tx),
+            Key::ContextMenu if self.on_page(tx) => self.menu_by_key(tx),
+            Key::Function(10) if sh && self.on_page(tx) => self.menu_by_key(tx),
+            Key::Function(1) => self.toggle_panel(Panel::Keys, tx),
+            Key::Function(5) => self.stamp(tx),
+            Key::Function(6) => if let (true, Some(b), false) = (tx.text_focused(), self.set.beside, self.set.beside_left) { self.select(b, tx) } else if tx.text_focused() { tx.focus(self.tab_name(self.active), true) } else { self.focus_editor(tx) },
+            Key::Function(11) => tx.toggle_full_screen(),
+            Key::Function(3) => self.find_step(sh, tx),
+            Key::Function(2) => self.rename_start(self.active, tx),
+            Key::Text(c) if m.alt && !m.cmd && c.eq_ignore_ascii_case("z") => { self.set.wrap ^= true; self.mark(None, tx) }
+            Key::Command(c) if !m.alt => match (c, sh) {
+                ('t', false) | ('n', false) => { self.new_note("", tx); }
+                ('t', true) => self.reopen(None, tx),
+                ('n', true) => { let s = self.cur().doc.selected().to_string(); self.new_note(&s, tx); }
+                ('w', false) => self.close(self.active, tx),
+                ('o', false) => self.open_dialog(tx),
+                ('s', s) => self.save(s, tx),
+                ('f', false) => self.open_find(false, tx),
+                ('h', false) => self.open_find(true, tx),
+                ('f', true) | ('h', true) | ('p', false) => self.toggle_panel(Panel::History, tx),
+                ('e', true) => { self.set.shelf ^= true; self.mark(None, tx) }
+                (',', _) => self.toggle_panel(Panel::Settings, tx),
+                ('b', false) if tx.text_focused() => self.wrap("**", tx),
+                ('i', false) if tx.text_focused() => self.wrap("*", tx),
+                ('k', false) if tx.text_focused() => self.link(tx),
+                ('\\', _) => self.split(tx),
+                ('p', true) => self.pin(self.active, tx),
+                ('d', true) => { self.duplicate(self.active, tx); }
+                ('e', false) => self.google(tx),
+                ('g', false) => { self.find.open = false; self.goto = Some(TextEdit::new("")); tx.focus("goto-q", false) }
+                ('c', true) => self.copy_block(tx),
+                ('j', true) => self.apply(false, t::json_format, tx),
+                ('u', up) if tx.text_focused() => self.apply(false, |x| Ok(if up { x.to_uppercase() } else { x.to_lowercase() }), tx),
+                ('l', false) if tx.text_focused() => { let d = &mut self.cur_mut().doc; let (a, b) = d.range(); let r = t::line_block(&d.text, a..b); let end = (r.end + 1).min(d.text.len()); d.set_selection(r.start, end); }
+                ('d', false) if tx.text_focused() => self.double_line(false, tx),
+                ('k', true) if tx.text_focused() => self.cut_line(tx),
+                ('=' | '+', _) => self.zoom(0.1, tx),
+                ('-', _) => self.zoom(-0.1, tx),
+                ('0', _) => self.zoom(0.0, tx),
+                (d @ '1'..='9', false) => { let i = *d as usize - '1' as usize; let ids: Vec<u64> = self.live().map(|n| n.meta.id).collect(); if let Some(id) = if i == 8 { ids.last() } else { ids.get(i) } { self.select(*id, tx) } }
+                _ => return false,
+            },
+            _ => return false,
+        }
+        true
+    }
+    pub fn open_args(&mut self, a: LaunchArgs, tx: &mut Tx) {
+        let cwd = a.cwd.unwrap_or_default();
+        let files: Vec<PathBuf> = a.args.iter().map(|p| cwd.join(p)).filter(|p| p.is_file()).collect();
+        for p in files { self.open_path(&p, tx); }
+    }
+}
+pub fn editor(s: String) -> TextEdit { TextEdit::new(s).with_return_inserts_newline(true) }
+fn note(meta: Meta) -> Note { Note { meta, doc: editor(String::new()), loaded: false, temp: false, enc: Enc::Utf8, crlf: false, born: None, dying: None } }
+
+/// The local date and time as `2027-01-31 18:05`.
+pub fn date_time() -> String {
+    #[repr(C)] #[derive(Default)] struct SystemTime { year: u16, month: u16, _dow: u16, day: u16, hour: u16, minute: u16, _s: u16, _ms: u16 }
+    #[link(name = "kernel32")] unsafe extern "system" { fn GetLocalTime(t: *mut SystemTime); }
+    let mut t = SystemTime::default();
+    // SAFETY: GetLocalTime only fills the SYSTEMTIME it is given, and the struct has that layout.
+    unsafe { GetLocalTime(&mut t) };
+    format!("{:04}-{:02}-{:02} {:02}:{:02}", t.year, t.month, t.day, t.hour, t.minute)
+}
+/// Whether Windows has a dictionary for a script's languages, such as Bangla's.
+fn has_dictionary(langs: &[&str]) -> bool {
+    static HAVE: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    HAVE.get_or_init(rune::spell::languages).iter().any(|l| langs.contains(&l.split('-').next().unwrap_or(l)))
+}

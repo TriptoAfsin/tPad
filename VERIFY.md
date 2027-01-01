@@ -1,0 +1,52 @@
+# Checking a change
+
+Windows 10 or 11, Rust stable. Run from `rune/`.
+
+## Every change
+
+```powershell
+cargo test
+```
+
+It covers saving, restarting, files, encodings, text tools, contrast in every theme and accent, and drives the window
+with clicks and keys.
+
+## Interface changes
+
+```powershell
+cargo build --features snap
+python ../scripts/screens.py
+```
+
+Look at every picture in `docs/screens`. Check the smallest window (`small.png`), one light and one dark theme, and the
+state you changed. Something cut off, overlapping or unreadable is a failure.
+
+## By hand, in a real window
+
+Use a scratch profile so your own notes aren't touched:
+
+```powershell
+$env:TPAD_HOME = "$env:TEMP\tpad-try"; cargo run --release
+```
+
+| Do | Expect |
+|---|---|
+| Type, wait a second, end the task in Task Manager, start again | The text is there |
+| Open a file, edit it | A dot on the tab. Ctrl+S clears it |
+| Change that file in another program, come back | New text loads, or a question if you had edits |
+| Type Bangla, use Backspace and the arrows | Whole characters, never half of one |
+| Shift+F10, then a letter | The menu opens at the caret and the row runs |
+| Ctrl+\\, type on both sides, F8 | Both notes change separately, then the comparison shows |
+| Drag the window to another screen, close, start | It comes back where it was |
+| Turn on dark mode in Windows | tPad follows at once in System mode |
+
+## Speed
+
+Build with `--release`, and measure with 20 notes in the profile. Close other heavy programs, run it eight times, drop the
+first and take the middle. Targets are in `SPEC.md`. Don't claim a speedup without both numbers from the same PC.
+
+## Before a release
+
+- [ ] Everything above
+- [ ] `cargo audit`
+- [ ] README numbers and screenshots match this build

@@ -1,0 +1,233 @@
+namespace notepad
+
+// Keep offsets in the native editor. Only LF-normalized text crosses into the model.
+@derive(std.Json)
+struct Document {
+    path: str = ""
+    text: str = ""
+    dirty: bool = false
+    encoding: str = "UTF-8"
+    eol: str = "CRLF"
+    fingerprint: u64 = 0
+}
+
+fn normalize(s: str) -> str {
+    let (clean, _) = normalize_and_detect_eol(s.clone())
+    clean
+}
+
+fn ending(s: str) -> str {
+    let raw: [u8] = s
+    let len = raw.len()
+    let crlf = 0u64
+    let cr = 0u64
+    let pos = 0u64
+    while pos < len {
+        let p = std.bytes.find_byte(raw, pos, len, 13u8)
+        if p >= len { break }
+        if p + 1u64 < len && raw[p + 1u64] == 10u8 {
+            crlf += 1u64
+            pos = p + 2u64
+        } else {
+            cr += 1u64
+            pos = p + 1u64
+        }
+    }
+    let lf = 0u64
+    let lpos = 0u64
+    while lpos < len {
+        let p = std.bytes.find_byte(raw, lpos, len, 10u8)
+        if p >= len { break }
+        if p == 0u64 || raw[p - 1u64] != 13u8 { lf += 1u64 }
+        lpos = p + 1u64
+    }
+    if crlf >= lf && crlf >= cr { "CRLF" } else if lf >= cr { "LF" } else { "CR" }
+}
+
+/// Single-pass SIMD-guided EOL detection + LF normalization directly on raw bytes.
+/// Returns `(normalized_bytes, eol)`.
+fn normalize_bytes_and_eol(raw: [u8]) -> (std.bytes.Bytes, str) {
+    let len = raw.len()
+    let out = std.bytes.Bytes.with_capacity(len)
+    let crlf = 0u64
+    let cr = 0u64
+    let lf = 0u64
+    let pos = 0u64
+    let next_cr = std.bytes.find_byte(raw, 0u64, len, 13u8)
+
+    while pos < len {
+        if next_cr > pos {
+            out.push_bytes(raw[pos..next_cr])
+            let lp = pos
+            while lp < next_cr {
+                let p = std.bytes.find_byte(raw, lp, next_cr, 10u8)
+                if p >= next_cr { break }
+                lf += 1u64
+                lp = p + 1u64
+            }
+        }
+        if next_cr >= len { break }
+        out.push_byte(10u8)
+        if next_cr + 1u64 < len && raw[next_cr + 1u64] == 10u8 {
+            crlf += 1u64
+            pos = next_cr + 2u64
+        } else {
+            cr += 1u64
+            pos = next_cr + 1u64
+        }
+        next_cr = if pos < len { std.bytes.find_byte(raw, pos, len, 13u8) } else { len }
+    }
+
+    let eol = if crlf >= lf && crlf >= cr { "CRLF" } else if lf >= cr { "LF" } else { "CR" }
+    (move out, eol)
+}
+
+/// Single-pass SIMD-guided EOL detection + LF normalization.
+/// Zero-copy when the text contains no CR (`\r`) bytes.
+fn normalize_and_detect_eol(move text: str) -> (str, str) {
+    let raw: [u8] = text
+    let len = raw.len()
+    let first_cr = std.bytes.find_byte(raw, 0u64, len, 13u8)
+    if first_cr >= len {
+        let has_lf = std.bytes.find_byte(raw, 0u64, len, 10u8) < len
+        let eol = if has_lf { "LF" } else { "CRLF" }
+        return (move text, eol)
+    }
+    let (out, eol) = normalize_bytes_and_eol(raw)
+    let clean = (try out.to_str()).ok() ?? ""
+    (move clean, eol)
+}
+
+fn decode(path: str, raw: [u8]) -> Document needs { native.Legacy } fails { std.Malformed } {
+    decode_as(path, raw, "")?
+}
+
+fn decode_as(path: str, raw: [u8], hint: str) -> Document needs { native.Legacy } fails { std.Malformed } {
+    let fp = std.hash.xxh64(raw, 0)
+    let enc = "UTF-8"
+    let cp = legacy_code(hint)
+    if cp != 0 {
+        enc = hint.clone()
+        let text = legacy_text(cp, raw)?
+        let traw: [u8] = text
+        if std.bytes.find_byte(traw, 0u64, traw.len(), 0u8) < traw.len() { fail std.Malformed { at: 0 } }
+        let (clean, eol) = normalize_and_detect_eol(move text)
+        return Document { path: path.clone(), text: move clean, eol: eol, fingerprint: fp, encoding: enc }
+    }
+    if raw.len() >= 2 && ((raw[0] == 255 && raw[1] == 254) || (raw[0] == 254 && raw[1] == 255)) {
+        if raw.len() % 2 != 0 { fail std.Malformed { at: raw.len() } }
+        let le = raw[0] == 255
+        enc = if le { "UTF-16 LE" } else { "UTF-16 BE" }
+        let units = Vec.with_capacity<u16>(raw.len() / 2u64)
+        for i in 1..(raw.len() / 2) {
+            let a = raw[i * 2].to_u16()
+            let b = raw[i * 2 + 1].to_u16()
+            units.push(if le { a + b * 256 } else { b + a * 256 })
+        }
+        let text = std.utf16.utf16_to_utf8_strict(units)?
+        let traw: [u8] = text
+        if std.bytes.find_byte(traw, 0u64, traw.len(), 0u8) < traw.len() { fail std.Malformed { at: 0 } }
+        let (clean, eol) = normalize_and_detect_eol(move text)
+        return Document { path: path.clone(), text: move clean, eol: eol, fingerprint: fp, encoding: enc }
+    }
+    if raw.len() >= 3 && raw[0] == 239 && raw[1] == 187 && raw[2] == 191 {
+        let body = raw[3..raw.len()]
+        if std.bytes.find_byte(body, 0u64, body.len(), 0u8) < body.len() { fail std.Malformed { at: 0 } }
+        enc = "UTF-8 BOM"
+        if std.bytes.find_byte(body, 0u64, body.len(), 13u8) >= body.len() {
+            let text = std.text.from_utf8_slice(body)?
+            let has_lf = std.bytes.find_byte(body, 0u64, body.len(), 10u8) < body.len()
+            return Document { path: path.clone(), text: move text, eol: if has_lf { "LF" } else { "CRLF" }, fingerprint: fp, encoding: enc }
+        }
+        let (out, eol) = normalize_bytes_and_eol(body)
+        let clean = out.to_str()?
+        return Document { path: path.clone(), text: move clean, eol: eol, fingerprint: fp, encoding: enc }
+    }
+    if std.bytes.find_byte(raw, 0u64, raw.len(), 0u8) < raw.len() { fail std.Malformed { at: 0 } }
+    // Fast single-pass path for UTF-8 without BOM: normalize raw bytes directly (eliminating
+    // intermediate whole-file copies), falling back to Windows-1252 only on invalid UTF-8.
+    if std.bytes.find_byte(raw, 0u64, raw.len(), 13u8) >= raw.len() {
+        let utf: Option<str> = try std.text.from_utf8_slice(raw)
+        if move utf is .Some(valid) {
+            let has_lf = std.bytes.find_byte(raw, 0u64, raw.len(), 10u8) < raw.len()
+            return Document { path: path.clone(), text: move valid, eol: if has_lf { "LF" } else { "CRLF" }, fingerprint: fp, encoding: enc }
+        }
+    } else {
+        let (out, eol) = normalize_bytes_and_eol(raw)
+        let utf: Option<str> = try out.to_str()
+        if move utf is .Some(valid) {
+            return Document { path: path.clone(), text: move valid, eol: eol, fingerprint: fp, encoding: enc }
+        }
+    }
+    enc = "Windows-1252"
+    let text = legacy_text(1252, raw)?
+    let traw: [u8] = text
+    if std.bytes.find_byte(traw, 0u64, traw.len(), 0u8) < traw.len() { fail std.Malformed { at: 0 } }
+    let (clean, eol) = normalize_and_detect_eol(move text)
+    Document { path: path.clone(), text: move clean, eol: eol, fingerprint: fp, encoding: enc }
+}
+
+fn decode_owned(path: str, move raw: Vec<u8>, hint: str) -> Document needs { native.Legacy } fails { std.Malformed } {
+    decode_as(path, raw, hint)?
+}
+
+fn encoded(doc: Document) -> Vec<u8> needs { native.Legacy } fails { std.Malformed } {
+    let traw: [u8] = doc.text
+    if std.bytes.find_byte(traw, 0u64, traw.len(), 0u8) < traw.len() { fail std.Malformed { at: 0 } }
+    let s = doc.text.replace("\n", match doc.eol { "CRLF" => "\r\n", "CR" => "\r", _ => "\n" })
+    let buf = std.bytes.Bytes.new()
+    if doc.encoding == "UTF-16 LE" || doc.encoding == "UTF-16 BE" {
+        let le = doc.encoding == "UTF-16 LE"
+        if le { buf.push_u16_le(65279) } else { buf.push_u16_be(65279) }
+        for u in std.utf16.utf8_to_utf16(s) {
+            if le { buf.push_u16_le(u) } else { buf.push_u16_be(u) }
+        }
+    } else if doc.encoding == "UTF-8" || doc.encoding == "UTF-8 BOM" {
+        if doc.encoding == "UTF-8 BOM" { buf.push_str("﻿") }
+        buf.push_str(s)
+    } else { return legacy_bytes(legacy_code(doc.encoding), s)? }
+    std.bytes.Bytes.into_vec(move buf)
+}
+
+fn read_file(path: str) -> Document needs { std.sys.Fs, native.Legacy } fails { std.sys.IoError, std.Malformed } {
+    decode_owned(path, std.sys.Fs.read(path)?, "")?
+}
+
+fn store_file(mut doc: Document, path: str) needs { std.sys.Fs, native.Legacy } fails { std.sys.IoError, std.Malformed } {
+    let bytes = encoded(doc)?
+    std.sys.Fs.write_atomic(path, bytes)?
+    doc.path = path.clone()
+    doc.fingerprint = std.hash.xxh64(bytes, 0)
+    doc.dirty = false
+}
+
+test "dominant line ending, ties and Windows default" {
+    assert ending("") == "CRLF"
+    assert ending("a\r\nb\nc\r") == "CRLF"
+    assert ending("a\nb\nc\r") == "LF"
+    assert ending("a\rb\rc\n") == "CR"
+    assert normalize("a\r\nb\rc\n") == "a\nb\nc\n"
+}
+
+test "Unicode and line endings survive file conversion" {
+    provide { native.Legacy } {
+        for enc in ["UTF-8", "UTF-8 BOM", "UTF-16 LE", "UTF-16 BE"] {
+            for eol in ["CRLF", "LF", "CR"] {
+                let doc = Document { text: "Hội An 📝\n中文\n", encoding: enc.clone(), eol: eol.clone() }
+                let loaded = decode("a", encoded(doc)?)?
+                assert loaded.text == doc.text && loaded.encoding == enc && loaded.eol == eol
+            }
+        }
+    }
+}
+
+test "refuse NUL, invalid marked UTF-8 and partial UTF-16" {
+    provide { native.Legacy } {
+        let a: Vec<u8> = [65, 0, 66]
+        let b: Vec<u8> = [239, 187, 191, 255]
+        let c: Vec<u8> = [255, 254, 32]
+        assert (try decode("", a)).is_err()
+        assert (try decode("", b)).is_err()
+        assert (try decode("", c)).is_err()
+    }
+}

@@ -1,0 +1,39 @@
+# Working on tPad
+
+A notepad for Windows where a new tab is a new note. `SPEC.md` is the feature list, and every feature has an ID.
+Read `DESIGN.md` before touching the interface, `VERIFY.md` before saying something works, and `SECURITY.md` before
+adding anything that reads files, opens links or talks to another program.
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `rune/` | The Rust build, on the [Rune](https://github.com/anomalyco/rune) UI framework. This is the one that runs |
+| `blood/` | The [Blood](https://blood-lang.org) build, based on NotepadBlood (MIT, see `blood/LICENSE`). In progress, see its state in `README.md` |
+| `shared/themes.json` | The built-in themes, used by both builds |
+| `scripts/screens.py` | Draws every screen to `docs/screens` |
+
+Inside `rune/src`:
+
+| File | Holds |
+|---|---|
+| `app.rs` | The state and everything that changes it: notes, saving, find, compare, shortcuts (`key`) |
+| `ui.rs` | The view, a function of the state. Menus and the F1 list (`KEYS`) are here |
+| `store.rs` | Notes on disk, history search, settings |
+| `files.rs` | Encodings, line endings, atomic writes |
+| `textops.rs` | Pure text functions. No state, all unit tested |
+| `themes.rs` | Themes and accent colours, with the contrast rules |
+| `icons.rs` | Icons as 16-point paths, and which menu row gets which (`for_menu`) |
+| `tests.rs` | Tests that drive the real window tree with clicks and keys |
+
+## Rules
+
+1. **Never lose text.** A change to saving, closing or loading needs a test that restarts the app.
+2. **Nothing blocks typing.** Disk work goes through the writer thread (`Job`).
+3. **No network.** Ever. Links go to the browser, and only when clicked.
+4. Colours come from the theme, never as literals in `ui.rs`.
+5. A new menu row needs an icon in `for_menu`. A test fails without one.
+6. A new shortcut goes in `App::key` **and** in `KEYS`, and in its menu row if it has one.
+7. Rune is pinned to one commit in `Cargo.toml`. It is pre-release, so move the pin on purpose and rerun everything.
+8. Notes live in `%LOCALAPPDATA%\tPad`. When testing, set `TPAD_HOME` to a scratch folder so real notes aren't touched.
+9. Don't add plugins, accounts, AI, sync or a file tree. See "Never" in `SPEC.md`.

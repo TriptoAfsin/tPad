@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>tPad layouts</title>
+<meta name="claude:search" content="Three clickable layout mock-ups for tPad, a small Windows notepad: tabs on top, a note shelf on the left, or a bare sheet. Switch layout, state and theme to compare the writing view, the right-click menu, history search and an empty note.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link href="https://fonts.googleapis.com/css2?family=Cascadia+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--pg:light-dark(#dfe3ea,#08090b);--ink:light-dark(#15171c,#ecedf1);--sub:light-dark(#4a505d,#a3a7b3);--ac:light-dark(#2f5bea,#7c9bff)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--pg);color:var(--ink);font:16px/1.5 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;overflow-x:clip}
+main{max-width:1160px;margin:auto;padding:24px 16px 56px}
+h1{font-size:34px;line-height:1.05;margin:0 0 6px;font-weight:600}
+p{margin:0;max-width:70ch}.sub{color:var(--sub)}
+.ctl{display:flex;flex-wrap:wrap;gap:10px 18px;margin:20px 0 14px}
+.seg{display:flex;flex-wrap:wrap;gap:2px;padding:3px;border-radius:10px;background:color-mix(in srgb,var(--ink) 9%,transparent)}
+.seg button{all:unset;box-sizing:border-box;cursor:pointer;min-height:44px;padding:0 15px;display:flex;align-items:center;border-radius:8px;font-size:15px;color:var(--sub)}
+.seg button[aria-pressed=true]{background:light-dark(#fff,#24272f);color:var(--ink);font-weight:600}
+.seg button:focus-visible{outline:2px solid var(--ac)}
+#fit{overflow-x:auto;border-radius:10px}#box{position:relative}
+#st{width:1040px;height:650px;transform-origin:0 0}
+.facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;margin-top:22px}
+.facts h2{font-size:16px;margin:0 0 2px}@media(max-width:700px){.facts{grid-template-columns:1fr;gap:14px}}
+/* the app */
+.w{--bg:#fbfbfd;--pn:#f3f4f8;--ra:#fff;--hv:#e9ebf1;--ln:#e3e5ec;--tx:#15171c;--mu:#555b69;--fa:#6b7180;--a:#2f5bea;--sel:#d5dffc;--k:#8a3ffc;--s:#1a7f4e;--n:#b8420c;--hd:#2456c9;
+height:650px;display:flex;flex-direction:column;background:var(--bg);color:var(--tx);border:1px solid var(--ln);border-radius:9px;overflow:hidden;font-size:13px;line-height:1.45;position:relative;text-align:left}
+.w.dk{--bg:#121317;--pn:#0e0f12;--ra:#1c1e24;--hv:#23252c;--ln:#26282f;--tx:#ecedf1;--mu:#a3a7b3;--fa:#8d919d;--a:#7c9bff;--sel:#2b3a6b;--k:#c4a5ff;--s:#7ed3a4;--n:#f5b57a;--hd:#8fb0ff}
+.tb{height:40px;flex:none;display:flex;align-items:center;background:var(--pn);padding-left:8px;gap:2px}
+.tab{height:32px;display:flex;align-items:center;gap:8px;padding:0 10px;border-radius:7px;color:var(--mu);max-width:180px;white-space:nowrap}
+.tab.on{background:var(--ra);color:var(--tx);box-shadow:0 0 0 1px var(--ln)}
+.ic{width:32px;height:32px;display:grid;place-items:center;border-radius:6px;color:var(--mu);flex:none}
+.ic svg,.cap svg,.mi svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}
+.sp{flex:1}.cap{display:flex;color:var(--mu)}.cap i{width:44px;height:40px;display:grid;place-items:center}.cap svg{width:11px;height:11px}
+.mid{flex:1;display:flex;min-height:0;position:relative}
+.ed{flex:1;padding:16px 0 0;font:14px/23px "Cascadia Mono",Consolas,monospace;overflow:hidden;position:relative}
+.l{display:flex;white-space:pre;min-height:23px}.l u{text-decoration:none;width:52px;flex:none;text-align:right;padding-right:18px;color:var(--fa);opacity:.75}
+.cen{max-width:760px;margin:0 auto;width:100%}.cen .l u{display:none}.cen .ed{padding-top:34px}
+.hd{color:var(--hd);font-weight:600}.k{color:var(--k)}.s{color:var(--s)}.n{color:var(--n)}.f{color:var(--fa)}mark{background:var(--sel);color:inherit}
+.car{display:inline-block;width:2px;height:18px;background:var(--a);vertical-align:-3px}
+.sb{height:28px;flex:none;display:flex;align-items:center;gap:18px;padding:0 14px;background:var(--pn);color:var(--fa);font-size:12px;border-top:1px solid var(--ln)}
+.menu,.pal{position:absolute;background:var(--ra);border-radius:9px;box-shadow:0 0 0 1px var(--ln),0 12px 32px rgba(0,0,0,.28);z-index:3}
+.menu{width:262px;padding:5px;font-size:13px}.top{display:grid;grid-template-columns:repeat(4,1fr);border-bottom:1px solid var(--ln);margin:0 -5px 5px;padding:0 5px 5px}
+.mi{display:grid;justify-items:center;gap:3px;padding:7px 0;border-radius:6px;font-size:12px;color:var(--mu)}
+.m{height:30px;display:flex;align-items:center;padding:0 10px;border-radius:6px}.m.on{background:var(--hv)}.m span{margin-left:auto;color:var(--fa);font-size:12px}
+.hr{height:1px;background:var(--ln);margin:5px -5px}
+.q{height:40px;display:flex;align-items:center;gap:9px;padding:0 13px;border-bottom:1px solid var(--ln)}
+.r{padding:8px 13px;border-radius:7px}.r.on{background:var(--hv)}.r b{font-weight:600;display:flex;gap:10px}.r b span{margin-left:auto;font-weight:400;color:var(--fa);font-size:12px}
+.r div{color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.side{width:256px;flex:none;background:var(--pn);border-right:1px solid var(--ln);padding:6px;overflow:hidden}.side .q{margin:-6px -6px 6px}.gp{font-size:12px;color:var(--fa);padding:9px 13px 3px}
+.emp{position:absolute;left:52px;top:16px;color:var(--fa);font:14px/23px "Cascadia Mono",monospace}
+</style></head><body><main>
+<h1>tPad layouts</h1><p class="sub">Same app and features three ways, in the style of rKey and Plugged. The notes shown are samples.</p>
+<div class="ctl"><div class="seg" id="lay" role="group" aria-label="Layout"></div><div class="seg" id="sta" role="group" aria-label="State"></div><div class="seg" id="thm" role="group" aria-label="App theme"></div></div>
+<div id="fit"><div id="box"><div id="st"></div></div></div><div class="facts" id="fx"></div></main>
+<script>{
+const I={cut:'<circle cx="4" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><path d="M5 10 11 2M11 10 5 2"/>',copy:'<rect x="5" y="5" width="9" height="9" rx="2"/><path d="M3 11H2V2h9v1"/>',paste:'<rect x="3" y="3" width="10" height="11" rx="2"/><path d="M6 3V2h4v1"/>',all:'<rect x="2" y="2" width="12" height="12" rx="2"/><path d="M5 6h6M5 10h6"/>',plus:'<path d="M8 3v10M3 8h10"/>',hist:'<circle cx="8" cy="8" r="6"/><path d="M8 5v3l2 2"/>',find:'<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/>',gear:'<path d="M2 5h7M13 5h1M2 11h1M7 11h7"/><circle cx="11" cy="5" r="2"/><circle cx="5" cy="11" r="2"/>',pin:'<path d="M8 10v4M5 2h6l-1 4 2 4H4l2-4z"/>',x:'<path d="m4 4 8 8M12 4l-8 8"/>'};
+const v=n=>`<svg viewBox="0 0 16 16">${I[n]}</svg>`,ic=n=>`<span class="ic">${v(n)}</span>`;
+const cap='<span class="cap"><i><svg viewBox="0 0 11 11"><path d="M0 5.5h11"/></svg></i><i><svg viewBox="0 0 11 11"><rect x=".7" y=".7" width="9.6" height="9.6"/></svg></i><i><svg viewBox="0 0 11 11"><path d="m.7.7 9.6 9.6M10.3.7.7 10.3"/></svg></i></span>';
+const T=['<span class="hd"># Release 1.4 checklist</span>','','- <span class="s">[x]</span> Bump the version','- <span class="s">[x]</span> Run the Windows tests','- [ ] Ask Nadia to check the installer','- [ ] Post the changelog<span class="car"></span>','','<span class="hd">## Server config</span>','','<span class="f">```json</span>','{','  <span class="k">"port"</span>: <span class="n">8080</span>,','  <span class="k">"retries"</span>: <span class="n">3</span>,','  <span class="k">"region"</span>: <span class="s">"ap-south-1"</span>','}','<span class="f">```</span>','','Rollback: redeploy the previous tag, then clear the cache.'];
+const lines=sel=>T.map((t,i)=>`<div class="l"><u>${i+1}</u><span>${sel&&i>9&&i<15?`<mark>${t}</mark>`:t}</span></div>`).join('');
+const menu=(x,y)=>`<div class="menu" style="left:${x}px;top:${y}px"><div class="top">${[['cut','Cut'],['copy','Copy'],['paste','Paste'],['all','All']].map(a=>`<span class="mi">${v(a[0])}${a[1]}</span>`).join('')}</div>${['Copy as|›','Change case|›','Lines|›'].map(m).join('')}<div class="m on">Convert<span>›</span></div>${m('Markdown|›')}<div class="hr"></div>${m('New note from selection|Ctrl+Shift+N')}</div><div class="menu" style="left:${x+258}px;top:${y+150}px;width:224px">${m('Format JSON|Shift+Alt+F').replace('"m"','"m on"')}${m('Minify JSON')}<div class="hr"></div>${['Encode Base64','Decode Base64','Encode for URL','Decode from URL'].map(m).join('')}</div>`;
+function m(s){const[a,b]=s.split('|');return`<div class="m">${a}${b?`<span>${b}</span>`:''}</div>`}
+const H=[['Release 1.4 checklist','Open','"region": "ap-south-1"'],['Standup, Tuesday','Closed 2 h ago','Moving the worker to another region next week'],['config.toml','Closed yesterday','region = "eu-west-1"']];
+const hits=H.map((h,i)=>`<div class="r ${i?'':'on'}"><b>${h[0]}<span>${h[1]}</span></b><div>${h[2].replace('region','<mark>region</mark>')}</div></div>`).join('');
+const q=t=>`<div class="q">${v('find').replace('<svg','<svg style="width:15px;fill:none;stroke:var(--fa);stroke-width:1.4"')}${t}</div>`;
+const pal=(s)=>`<div class="pal" style="${s}">${q('region<span class="car"></span>')}<div style="padding:6px">${hits}</div></div>`;
+const sb=e=>`<div class="sb"><span>${e?'Ln 1, Col 1':'Ln 6, Col 25'}</span><span>${e?'0 words':'38 words'}</span><span class="sp"></span><span>${e?'Plain text':'Markdown'}</span><span>UTF-8</span><span>CRLF</span><span>100%</span></div>`;
+const L={tabs:{n:'Tabs',f:[['How it works','Notes are tabs in the title bar. The clock opens history, and search covers closed notes too.'],['Good at','Familiar from Notepad, so there is nothing to learn. Text gets almost the whole window.'],['Gives up','With 15 or more notes open, tabs shrink and you rely on Ctrl+P or history.']],d(s){const e=s=='empty';return`<div class="tb">${['standup','Release 1.4 checklist','config.toml','.env.example'].map((t,i)=>`<span class="tab ${i==1&&!e?'on':''}">${t}</span>`).join('')}${e?'<span class="tab on">New note</span>':''}${ic('plus')}<span class="sp"></span>${ic('hist')}${ic('gear')}${cap}</div><div class="mid"><div class="ed">${e?'<div class="l"><u>1</u><span class="car"></span></div>':lines(s=='menu')}</div>${s=='menu'?menu(330,150):''}${s=='hist'?pal('right:96px;top:6px;width:400px'):''}</div>${sb(e)}`}},
+shelf:{n:'Shelf',f:[['How it works','Every note, open or closed, sits in one list on the left. No tabs. Typing in the search box filters it.'],['Good at','Finding things. Best if you keep dozens of notes and reread them.'],['Gives up','A quarter of the window, and it feels more like a notes app than Notepad.']],d(s){const e=s=='empty',rows=(a)=>a.map(([t,x,on])=>`<div class="r ${on?'on':''}"><b>${t}</b><div>${x}</div></div>`).join('');return`<div class="tb"><span style="padding:0 8px;font-weight:600">tPad</span>${ic('plus')}<span class="sp"></span>${ic('gear')}${cap}</div><div class="mid"><div class="side">${q(s=='hist'?'region<span class="car"></span>':'<span class="f">Search notes</span>')}${s=='hist'?hits:(e?rows([['New note','Empty',1]]):'')+'<div class="gp">Today</div>'+rows([['Release 1.4 checklist','Bump the version',!e],['Standup, Tuesday','Moving the worker'],['config.toml','region = "eu-west-1"']])+'<div class="gp">Earlier</div>'+rows([['Wi-Fi at the office','Ask the front desk'],['Regex for log lines','^\\d{4}-\\d{2}'],['Groceries','Rice, lentils, eggs']])}</div><div class="ed">${e?'<div class="l"><u>1</u><span class="car"></span></div>':lines(s=='menu')}</div>${s=='menu'?menu(440,110):''}</div>${sb(e)}`}},
+sheet:{n:'Sheet',f:[['How it works','Only the text. Tabs, status and buttons stay hidden. Ctrl+P switches, searches and runs commands.'],['Good at','Focus and looks. The least on screen, and the least to draw at launch.'],['Gives up','Everything is behind a shortcut, so new people will not discover it.']],d(s){const e=s=='empty';return`<div class="tb" style="background:var(--bg)"><span class="sp"></span><span style="color:var(--fa);padding-left:132px">${e?'New note':'Release 1.4 checklist'}</span><span class="sp"></span>${cap}</div><div class="mid"><div class="cen"><div class="ed">${e?'<span class="car"></span>':lines(s=='menu')}</div></div>${s=='menu'?menu(390,130):''}${s=='hist'?pal('left:250px;top:40px;width:540px'):''}</div>`}}};
+let c={lay:'tabs',sta:'write',thm:'dk'};const S={write:'Writing',menu:'Right-click',hist:'Search history',empty:'New note'},D={dk:'Dark',lt:'Light'};
+const $=i=>document.getElementById(i);
+function seg(id,o){$(id).innerHTML=Object.entries(o).map(([k,t])=>`<button aria-pressed="${c[id]==k}" data-k="${k}">${t.n||t}</button>`).join('')}
+function draw(){seg('lay',L);seg('sta',S);seg('thm',D);$('st').innerHTML=`<div class="w ${c.thm}">${L[c.lay].d(c.sta)}</div>`;$('fx').innerHTML=L[c.lay].f.map(f=>`<div><h2>${f[0]}</h2><p class="sub">${f[1]}</p></div>`).join('')}
+function fit(){const s=Math.max(.3,Math.min(1.1,$('fit').clientWidth/1040));$('st').style.transform=`scale(${s})`;$('box').style.cssText=`width:${1040*s}px;height:${650*s}px;overflow:hidden`}
+for(const id of['lay','sta','thm'])$(id).addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;c[id]=b.dataset.k;draw();$(id).querySelector(`[data-k="${c[id]}"]`).focus()});
+const ro=new ResizeObserver(fit);ro.observe($('fit'));draw();fit();
+}</script></body></html>

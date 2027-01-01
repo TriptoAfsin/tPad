@@ -1,0 +1,174 @@
+namespace notepad
+
+fn wide(s: str) -> Vec<u16> { std.sys.utf8_to_utf16_nul(s) }
+
+fn message(mode: i32, text: str) -> i32 needs { native.Desktop } {
+    native.Desktop.dialog(mode, wide(text))
+}
+
+fn warn(text: str) needs { native.Desktop } { let _ = message(0, text) }
+
+fn fetch(mode: i32) -> str needs { native.Desktop } fails { std.Malformed } {
+    let n = native.Desktop.length(mode) + 1
+    let buf = Vec.filled<u16>(n, 0)
+    let count = native.Desktop.copy(mode, mut buf)
+    if count >= n { fail std.Malformed { at: n } }
+    normalize(std.utf16.utf16_to_utf8_strict(buf[0..count])?)
+}
+
+fn capture(mut s: Session) -> bool needs { native.Desktop } {
+    let result = try fetch(0)
+    if move result is .Ok(text) {
+        s.tabs[s.active].text = move text
+        return true
+    }
+    warn("Cannot read the editor contents safely. Your file has not been saved.")
+    false
+}
+
+fn label(s: Session) needs { native.Desktop } { label_tab(s, s.active) }
+
+fn label_tab(s: Session, i: u64) needs { native.Desktop } {
+    let doc = s.tabs[i]
+    let name = if doc.path.is_empty() { "Untitled" } else { std.path.file_name_in(.Windows, doc.path) ?? doc.path.clone() }
+    let title = if doc.dirty { "*$name" } else { name.clone() }
+    let info = doc.encoding.clone()
+    info.push("\t")
+    info.push(doc.eol)
+    let zoom = s.zoom
+    info.push("\t$zoom%")
+    native.Desktop.label(i, wide(title), wide(info))
+    native.Desktop.tab_path(i, wide(doc.path))
+}
+
+fn appearance(s: Session) needs { native.Desktop } {
+    let flags = if s.wrap { 1u64 } else { 0u64 }
+    if s.pinned { flags += 2 }
+    native.Desktop.style(s.theme, s.zoom, flags)
+}
+
+fn prepare_tab(s: Session, i: u64) -> bool needs { native.Desktop } {
+    if native.Desktop.ready(i) != 0 || native.Desktop.load(i, wide(s.tabs[i].text)) != 0 { return true }
+    warn("Cannot load this tab. Its contents are still in the session.")
+    false
+}
+
+fn activate(mut s: Session, i: u64) needs { native.Desktop } {
+    if !prepare_tab(s, i) {
+        native.Desktop.select(s.active)
+        return
+    }
+    s.active = i
+    native.Desktop.select(i)
+    label(s)
+}
+
+fn append_tab(mut s: Session, move doc: Document) -> bool needs { native.Desktop } {
+    if native.Desktop.add(wide(doc.text)) == 0 {
+        warn("Could not create an editor for this document.")
+        return false
+    }
+    let i = s.tabs.len()
+    s.tabs.push(move doc)
+    activate(mut s, i)
+    true
+}
+
+fn open_path(mut s: Session, file: str) needs { native.Desktop, std.sys.Fs, native.Legacy } {
+    let buf = Vec.filled<u16>(32768, 0)
+    let n = native.Desktop.fullpath(wide(file), mut buf)
+    if n == 0 || n >= buf.len() {
+        warn("Cannot resolve this file path.")
+        return
+    }
+    let path = std.utf16.utf16_to_utf8_strict(buf[0..n]) ?? file.clone()
+    if s.find(path) is .Some(i) {
+        activate(mut s, i)
+        return
+    }
+    let loaded: Option<Document> = try read_file(path)
+    if move loaded is .Some(doc) {
+        let _ = append_tab(mut s, move doc)
+    } else {
+        warn("Cannot open $path\n\nCheck access and file type. Binary files and malformed Unicode are unsupported.")
+    }
+}
+
+fn save(mut s: Session, i: u64, save_as: bool) -> bool needs { native.Desktop, std.sys.Fs, native.Legacy } {
+    let path = s.tabs[i].path.clone()
+    if save_as || path.is_empty() {
+        if native.Desktop.choose(1) == 0 { return false }
+        path = fetch(2) ?? ""
+        if path.is_empty() { return false }
+        if s.find(path) is .Some(other) && other != i {
+            warn("That file is open in another tab.")
+            return false
+        }
+    }
+    if path == s.tabs[i].path {
+        let current = try std.sys.Fs.read(path)
+        let changed = match current {
+            .Ok(raw) => std.hash.xxh64(raw, 0) != s.tabs[i].fingerprint,
+            .Err(_) => true,
+        }
+        if changed && message(1, "$path changed on disk or is unavailable.\nOverwrite it with this tab? Choose No to keep both versions and use Save As.") != 6 {
+            return false
+        }
+    }
+    let written: Option<()> = try store_file(mut s.tabs[i], path)
+    if written.is_none() {
+        warn("Unable to save $path. Check file access or try UTF-8 if the encoding cannot represent this text.")
+        return false
+    }
+    true
+}
+
+fn persist(s: Session, path: str) -> bool needs { native.Desktop, std.sys.Fs } {
+    if (try checkpoint(s, path)).is_ok() { return true }
+    warn("Could not back up the session to $path. Save your work before exiting.")
+    false
+}
+
+pub fn main() {
+    provide { std.sys.Host, native.Desktop, native.ViewportHost, native.Legacy } {
+        let raw_args = std.os.args()
+        let use_engine = std.text.lower(std.sys.Env.var("NOTEPAD_BLOOD_ENGINE") ?? "") != "richedit"
+        let files = Vec.new<str>()
+        for a in raw_args {
+            if a == "--engine" { use_engine = true }
+            else if a == "--richedit" { use_engine = false }
+            else { files.push(a.clone()) }
+        }
+
+        let root = std.sys.Env.var("LOCALAPPDATA") ?? "."
+        let profile_override = std.sys.Env.var("NOTEPAD_BLOOD_PROFILE") ?? ""
+        // Both backends read the established session, including pre-upgrade drafts.
+        let dir = if !profile_override.is_empty() {
+            profile_override
+        } else {
+            std.path.join(root, "NotepadBlood")
+        }
+        let path = std.path.join(dir, "session.json")
+
+        let start_mode = if use_engine { 2 } else { 0 }
+        if native.Desktop.start(start_mode) == 0 { return }
+        defer native.Desktop.finish()
+        if (try std.sys.Fs.make_dir_all(dir)).is_err() {
+            warn("Cannot create session directory $dir")
+            return
+        }
+        let saved: Option<Session> = try restore(path)
+        if move saved is .Some(state) {
+            let s = move state
+            recover_windows(mut s, dir)
+            if use_engine {
+                let es = engine_session_from_restored(move s)
+                run_engine(mut es, path, files)
+            } else {
+                run(mut s, path, files)
+            }
+        } else {
+            warn("Cannot restore $path. Copy or rename it before restarting to protect your notes.")
+        }
+    }
+}

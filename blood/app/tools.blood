@@ -1,0 +1,340 @@
+namespace notepad
+
+// Text tools behind the right-click menu and the editor keys. Text in, text out.
+
+fn is_word_char(c: u32) -> bool {
+    (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 128 && c != 0x2014 && c != 0x2013 && c != 0x2026 && c != 0x201c && c != 0x201d && c != 0x2018 && c != 0x0964)
+}
+fn is_upper_char(c: u32) -> bool {
+    if c < 128 { return c >= 65 && c <= 90 }
+    let s = std.text.from_scalar(c)
+    std.text.lower(s) != s
+}
+fn is_lower_char(c: u32) -> bool {
+    if c < 128 { return c >= 97 && c <= 122 }
+    let s = std.text.from_scalar(c)
+    std.text.upper(s) != s
+}
+fn scalars(s: str) -> Vec<u32> {
+    let out = Vec.with_capacity<u32>(s.len())
+    for c in s.chars() { let n: u32 = c; out.push(n) }
+    out
+}
+fn words_of(s: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    let cur = ""
+    let cs = scalars(s)
+    for i in 0..cs.len() {
+        let c = cs[i]
+        if !is_word_char(c) {
+            if !cur.is_empty() { out.push(cur.clone()); cur = "" }
+            continue
+        }
+        if i > 0 && !cur.is_empty() && is_upper_char(c) {
+            let prev = cs[i - 1]
+            let next_low = i + 1 < cs.len() && is_lower_char(cs[i + 1])
+            if is_lower_char(prev) || (prev >= 48 && prev <= 57) || (is_upper_char(prev) && next_low) { out.push(cur.clone()); cur = "" }
+        }
+        cur.push(std.text.from_scalar(c))
+    }
+    if !cur.is_empty() { out.push(cur) }
+    out
+}
+fn capital(w: str) -> str {
+    let out = ""
+    let first = true
+    for c in w.chars() {
+        let n: u32 = c
+        let s = std.text.from_scalar(n)
+        out.push(if first { std.text.upper(s) } else { std.text.lower(s) })
+        first = false
+    }
+    out
+}
+/// Apply `f` to each line's content, leaving indentation and line breaks alone.
+fn per_line(s: str, f: str -> str) -> str {
+    let out = Vec.new<str>()
+    for l in s.split("\n") {
+        let body = std.text.trim_start(l)
+        let line = l[0..l.len() - body.len()].clone()
+        line.push(f(body))
+        out.push(line)
+    }
+    std.text.join(out, "\n")
+}
+/// Run a line tool, keeping the last line break where it was.
+fn on_lines(s: str, f: (Vec<str>) -> Vec<str>) -> str {
+    let tail = s.ends_with("\n")
+    let body = if tail { s[0..s.len() - 1].clone() } else { s.clone() }
+    let out = std.text.join(f(body.split("\n")), "\n")
+    if tail { out.push("\n") }
+    out
+}
+
+fn title_case(s: str) -> str {
+    let out = ""
+    let start = true
+    for c in s.chars() {
+        let n: u32 = c
+        let t = std.text.from_scalar(n)
+        if is_word_char(n) || n == 39 || n == 0x2019 {
+            out.push(if start { std.text.upper(t) } else { std.text.lower(t) })
+            start = false
+        } else { out.push(t); start = true }
+    }
+    out
+}
+fn camel_case(s: str) -> str {
+    per_line(s) { l =>
+        let out = ""
+        for w in words_of(l) { out.push(if out.is_empty() { std.text.lower(w) } else { capital(w) }) }
+        out
+    }
+}
+fn joined_case(s: str, sep: str) -> str {
+    per_line(s) { l => std.text.lower(std.text.join(words_of(l), sep)) }
+}
+fn sort_lines(s: str) -> str {
+    on_lines(s) { v =>
+        let keyed = Vec.new<(str, str)>()
+        for l in v { keyed.push((std.text.lower(l), l.clone())) }
+        keyed.sort_by { a, b => match a.0.cmp(b.0) { .Equal => a.1.cmp(b.1), o => o } }
+        let out = Vec.new<str>()
+        for k in keyed { out.push(k.1.clone()) }
+        out
+    }
+}
+fn reverse_lines(s: str) -> str {
+    on_lines(s) { v =>
+        let out = Vec.new<str>()
+        for i in 0..v.len() { out.push(v[v.len() - 1 - i].clone()) }
+        out
+    }
+}
+fn unique_lines(s: str) -> str {
+    on_lines(s) { v =>
+        let seen = Set.new<str>()
+        let out = Vec.new<str>()
+        for l in v { if seen.insert(l.clone()) { out.push(l.clone()) } }
+        out
+    }
+}
+fn drop_blank_lines(s: str) -> str {
+    on_lines(s) { v =>
+        let out = Vec.new<str>()
+        for l in v { if !std.text.trim(l).is_empty() { out.push(l.clone()) } }
+        out
+    }
+}
+fn trim_line_ends(s: str) -> str {
+    on_lines(s) { v =>
+        let out = Vec.new<str>()
+        for l in v { out.push(std.text.trim_end(l)) }
+        out
+    }
+}
+fn one_line(s: str) -> str {
+    let out = ""
+    for l in s.replace("\t", " ").split("\n") {
+        for w in l.split(" ") {
+            let t = std.text.trim(w)
+            if t.is_empty() { continue }
+            if !out.is_empty() { out.push(" ") }
+            out.push(t)
+        }
+    }
+    out
+}
+fn join_lines(s: str) -> str {
+    on_lines(s) { v =>
+        let parts = Vec.new<str>()
+        for l in v { let t = std.text.trim(l); if !t.is_empty() { parts.push(t) } }
+        let out = Vec.new<str>()
+        out.push(std.text.join(parts, " "))
+        out
+    }
+}
+
+/// Re-space JSON without touching its tokens, so numbers, escapes and key order stay as written.
+fn respace_json(s: str, pretty: bool) -> Option<str> {
+    if (try std.json.format_pretty(s)).ok().is_none() { return .None }
+    let out = std.text.with_capacity(s.len() * 2)
+    let raw: [u8] = s
+    let depth = 0u64
+    let i = 0u64
+    while i < raw.len() {
+        let b = raw[i]
+        if b == '"' {
+            let start = i
+            i += 1
+            while raw[i] != '"' { i += if raw[i] == '\\' { 2 } else { 1 } }
+            out.push(s[start..i + 1])
+        } else if b == '{' || b == '[' {
+            out.push(s[i..i + 1])
+            let j = i + 1
+            while std.text.is_ascii_space(raw[j]) { j += 1 }
+            if raw[j] == b + 2 { out.push(s[j..j + 1]); i = j }
+            else { depth += 1; if pretty { out.push("\n"); out.push(std.text.repeat("  ", depth)) } }
+        } else if b == '}' || b == ']' {
+            depth -= 1
+            if pretty { out.push("\n"); out.push(std.text.repeat("  ", depth)) }
+            out.push(s[i..i + 1])
+        } else if b == ',' {
+            out.push(",")
+            if pretty { out.push("\n"); out.push(std.text.repeat("  ", depth)) }
+        } else if b == ':' { out.push(if pretty { ": " } else { ":" }) }
+        else if !std.text.is_ascii_space(b) { std.text.push_byte(mut out, b) }
+        i += 1
+    }
+    .Some(out)
+}
+fn base64_decode(s: str) -> Option<str> {
+    let t = ""
+    for b in std.bytes.of_str(s) { if !std.text.is_ascii_space(b) && b < 128 { std.text.push_byte(mut t, if b == '-' { '+' } else if b == '_' { '/' } else { b }) } }
+    while t.ends_with("=") { t = t[0..t.len() - 1].clone() }
+    if t.is_empty() { return .None }
+    let raw: Option<Vec<u8>> = (try std.enc.base64_decode_vec(t, .StandardNoPad)).ok()
+    if raw is .Some(v) { (try std.text.from_utf8(v)).ok() } else { .None }
+}
+fn url_decode(s: str) -> Option<str> {
+    let raw: Option<Vec<u8>> = (try std.enc.percent_decode_bytes(s)).ok()
+    if raw is .Some(v) { (try std.text.from_utf8(v)).ok() } else { .None }
+}
+
+fn code_block(s: str, lang: str) -> str {
+    let longest = 0u64
+    let run = 0u64
+    for b in std.bytes.of_str(s) { if b == '`' { run += 1; longest = std.num.max(longest, run) } else { run = 0 } }
+    let fence = std.text.repeat("`", std.num.max(3u64, longest + 1))
+    let body = s.clone()
+    while body.ends_with("\n") { body = body[0..body.len() - 1].clone() }
+    "$fence$lang\n$body\n$fence"
+}
+fn quote_lines(s: str) -> str {
+    on_lines(s) { v =>
+        let out = Vec.new<str>()
+        for l in v { out.push(if l.is_empty() { ">" } else { "> $l" }) }
+        out
+    }
+}
+
+/// Length of a list marker at the start of `body`, and the marker the next item gets.
+struct Marker { len: u64, next: str }
+fn is_task(body: str) -> bool {
+    let b: [u8] = body
+    b.len() >= 6 && (b[0] == '-' || b[0] == '*' || b[0] == '+') && b[1] == ' ' && b[2] == '[' &&
+        (b[3] == ' ' || b[3] == 'x' || b[3] == 'X') && b[4] == ']' && b[5] == ' '
+}
+fn list_marker(body: str) -> Option<Marker> {
+    let b: [u8] = body
+    if b.len() >= 2 && (b[0] == '-' || b[0] == '*' || b[0] == '+') && b[1] == ' ' {
+        let c = body[0..1].clone()
+        return .Some(if is_task(body) { Marker { len: 6, next: "$c [ ] " } } else { Marker { len: 2, next: "$c " } })
+    }
+    let d = 0u64
+    while d < b.len() && std.text.is_ascii_digit(b[d]) { d += 1 }
+    if d == 0 || d > 9 || d + 1 >= b.len() || (b[d] != '.' && b[d] != ')') || b[d + 1] != ' ' { return .None }
+    let n = ((try std.text.parse_u64(body[0..d].clone())).ok() ?? 0) + 1
+    let sep = body[d..d + 1].clone()
+    .Some(Marker { len: d + 2, next: "$n$sep " })
+}
+fn checklist(s: str) -> str {
+    on_lines(s) { v =>
+        let out = Vec.new<str>()
+        for l in v {
+            let body = std.text.trim_start(l)
+            if body.is_empty() || is_task(body) { out.push(l.clone()); continue }
+            let pad = l[0..l.len() - body.len()].clone()
+            let skip = if list_marker(body) is .Some(m) { m.len } else { 0 }
+            pad.push("- [ ] ")
+            pad.push(body[skip..body.len()])
+            out.push(pad)
+        }
+        out
+    }
+}
+/// Wrap in `mark`, or unwrap when it is already wrapped. Spaces at the ends stay outside.
+fn wrap_mark(s: str, mark: str) -> str {
+    let t = std.text.trim(s)
+    if t.is_empty() { return s.clone() }
+    let at = s.find(t) ?? 0
+    let n = mark.len()
+    let held = t.len() > n * 2 && t.starts_with(mark) && t.ends_with(mark)
+    // `**bold**` is not italic: a lone `*` must not strip one star of each pair.
+    if held && mark == "*" && t.starts_with("**") && !t.starts_with("***") { held = false }
+    let out = s[0..at].clone()
+    if held { out.push(t[n..t.len() - n]) } else { out.push(mark); out.push(t); out.push(mark) }
+    out.push(s[at + t.len()..s.len()])
+    out
+}
+
+/// The tool behind a menu command. `.None` means the text doesn't fit the tool.
+fn run_tool(cmd: i32, s: str) -> Option<str> {
+    match cmd {
+        400 => .Some(std.text.upper(s))
+        401 => .Some(std.text.lower(s))
+        402 => .Some(title_case(s))
+        403 => .Some(camel_case(s))
+        404 => .Some(joined_case(s, "_"))
+        405 => .Some(joined_case(s, "-"))
+        410 => .Some(sort_lines(s))
+        411 => .Some(reverse_lines(s))
+        412 => .Some(unique_lines(s))
+        413 => .Some(drop_blank_lines(s))
+        414 => .Some(trim_line_ends(s))
+        415 => .Some(join_lines(s))
+        420 => respace_json(s, true)
+        421 => respace_json(s, false)
+        422 => .Some(std.enc.base64_str(s, .Standard))
+        423 => base64_decode(s)
+        424 => .Some(std.enc.percent_encode(s, .Component))
+        425 => url_decode(s)
+        430 => .Some(wrap_mark(s, "`"))
+        431 => .Some(quote_lines(s))
+        432 => .Some(checklist(s))
+        _ => .None
+    }
+}
+fn tool_problem(cmd: i32) -> str {
+    match cmd {
+        420 | 421 => "That isn't valid JSON, so nothing was changed."
+        423 => "That isn't Base64 text, so nothing was changed."
+        425 => "That isn't URL-encoded text, so nothing was changed."
+        _ => "That tool doesn't fit this text, so nothing was changed."
+    }
+}
+
+test "changes case, in any script" {
+    assert camel_case("  user full name\nHTTPServer id") == "  userFullName\nhttpServerId"
+    assert joined_case("HTTPServer userID 2x", "_") == "http_server_user_id_2x"
+    assert joined_case("Ünï Code", "-") == "ünï-code"
+    assert title_case("it's the end, আমার দেশ") == "It's The End, আমার দেশ"
+}
+test "line tools keep the last line break" {
+    assert sort_lines("b\na\nC\n") == "a\nb\nC\n"
+    assert reverse_lines("1\n2") == "2\n1"
+    assert unique_lines("a\nb\na") == "a\nb"
+    assert drop_blank_lines("a\n \nb\n") == "a\nb\n"
+    assert trim_line_ends("a  \nb\t") == "a\nb"
+    assert join_lines(" a \n\nb\n") == "a b\n"
+    assert one_line(" a\t b\n c ") == "a b c"
+}
+test "converts both ways and refuses what doesn't fit" {
+    assert (respace_json("{\"n\":1.50,\"b\":[],\"s\":\"a, b\"}", true) ?? "") == "{\n  \"n\": 1.50,\n  \"b\": [],\n  \"s\": \"a, b\"\n}"
+    assert (respace_json("{ \"n\" : 12345678901234567890.10 }", false) ?? "") == "{\"n\":12345678901234567890.10}"
+    assert respace_json("{oops}", true).is_none()
+    let b = run_tool(422, "আ 🙂") ?? ""
+    assert (base64_decode(b) ?? "") == "আ 🙂"
+    assert base64_decode("%%%").is_none()
+    assert (url_decode(run_tool(424, "a b&আ") ?? "") ?? "") == "a b&আ"
+    assert url_decode("100%").is_none()
+}
+test "Markdown marks go on and come off" {
+    assert wrap_mark(" hi ", "**") == " **hi** " && wrap_mark("**hi**", "**") == "hi"
+    assert wrap_mark("**hi**", "*") == "***hi***"
+    assert checklist("a\n  * b\n- [x] c") == "- [ ] a\n  - [ ] b\n- [x] c"
+    assert code_block("a\n", "js") == "```js\na\n```"
+    assert list_marker("9. x") is .Some(m) && m.next == "10. "
+    assert list_marker("- [x] y") is .Some(t) && t.next == "- [ ] "
+    assert list_marker("-x").is_none()
+}

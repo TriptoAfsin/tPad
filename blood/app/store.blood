@@ -1,0 +1,185 @@
+namespace notepad
+
+// Notes on disk, in the same layout as the Rune build: one plain text file per note,
+// plus index.json with the tabs, the closed notes and the settings.
+
+@derive(std.Json, Eq)
+struct Meta {
+    id: u64 = 0
+    // The name the user gave it. Without one the first line is the title.
+    name: Option<str> = .None
+    title: str = ""
+    lang: Option<str> = .None
+    pinned: bool = false
+    caret: u64 = 0
+    // When it was closed, in seconds. `.None` while it is an open tab.
+    closed: Option<u64> = .None
+    edited: u64 = 0
+    path: Option<str> = .None
+    disk: u64 = 0
+    // The file has edits that Ctrl+S hasn't written yet.
+    dirty: bool = false
+}
+@derive(std.Json)
+struct Frame { at: Vec<i64> = [], size: Vec<i64> = [], scale: f64 = 1.0, max: bool = false }
+@derive(std.Json)
+struct Settings {
+    mode: str = "System"
+    light: str = "Light"
+    dark: str = "Dark"
+    wrap: bool = true
+    numbers: bool = false
+    spell: bool = true
+    shelf: bool = false
+    zoom: f64 = 1.0
+    font: str = "Cascadia Mono"
+    font_size: f64 = 14.0
+    frame: Option<Frame> = .None
+}
+@derive(std.Json)
+struct Index { next: u64 = 1, active: u64 = 0, notes: Vec<Meta> = [], settings: Settings = Settings {} }
+
+fn now_seconds() -> u64 needs { std.sys.Clock } { std.num.max(0i64, std.time.wall_ns() / 1000000000).to_u64() }
+
+fn note_file(dir: str, id: u64) -> str { "$dir\\notes\\$id.txt" }
+
+fn read_index(path: str) -> Index needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    std.json.decode<Index>(std.sys.Fs.read_text(path)?)?
+}
+/// Read the index, or its last good copy, then add any note file the index doesn't know.
+fn load_index(dir: str) -> Index needs { std.sys.Fs } {
+    let first: Option<Index> = try read_index("$dir\\index.json")
+    let found = if move first is .Some(ix) { ix } else {
+        let second: Option<Index> = try read_index("$dir\\index.bak")
+        if move second is .Some(ix) { ix } else { Index {} }
+    }
+    let known = Set.new<u64>()
+    for m in found.notes { let _ = known.insert(m.id) }
+    let files = (try std.sys.Fs.list("$dir\\notes")).ok() ?? Vec.new<std.sys.DirEntry>()
+    for f in files {
+        if !f.name.ends_with(".txt") { continue }
+        let id = (try std.text.parse_u64(f.name[0..f.name.len() - 4].clone())).ok() ?? 0
+        if id == 0 || known.contains(id) { continue }
+        let text: Option<str> = try std.sys.Fs.read_text(note_file(dir, id))
+        found.notes.push(Meta { id: id, title: first_line(text ?? "") })
+    }
+    for m in found.notes { if m.id >= found.next { found.next = m.id + 1 } }
+    found.settings.zoom = std.num.clamp(found.settings.zoom, 0.5, 3.0)
+    found.settings.font_size = std.num.clamp(found.settings.font_size, 9.0, 32.0)
+    found
+}
+fn save_index(dir: str, json: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "$dir\\index.json"
+    if std.sys.Fs.exists(path)? {
+        let old = (try std.sys.Fs.read(path)).ok() ?? Vec.new<u8>()
+        if !old.is_empty() { let _ = try std.sys.Fs.write("$dir\\index.bak", old) }
+    }
+    std.sys.Fs.write_atomic(path, json)?
+}
+
+fn clean_line(l: str) -> str {
+    let t = std.text.trim(l)
+    let i = std.text.skip_bytes(t, 0) { b => b == '#' || b == '>' || b == '-' || b == '*' || b == ' ' }
+    std.text.trim(t[i..t.len()].clone())
+}
+fn shorten(s: str, most: u64) -> str {
+    let out = ""
+    let n = 0u64
+    for c in s.chars() {
+        if n == most { break }
+        let v: u32 = c
+        out.push(std.text.from_scalar(v))
+        n += 1
+    }
+    out
+}
+/// The title of a note: its first line with a letter or digit, else its first line with anything.
+fn first_line(s: str) -> str {
+    let head = s[0..std.text.floor_char_boundary(s, std.num.min(s.len(), 4000u64))].clone()
+    let spare = ""
+    for l in head.split("\n") {
+        let t = clean_line(l)
+        if t.is_empty() { continue }
+        for c in t.chars() { let v: u32 = c; if is_word_char(v) { return shorten(t, 60) } }
+        if spare.is_empty() { spare = t }
+    }
+    shorten(spare, 60)
+}
+/// What tabs and lists call a note. An `.env` note shows its first key, never the value.
+fn Meta.label(m: Meta) -> str {
+    if m.name is .Some(n) { return n.clone() }
+    if m.path is .Some(p) { return std.path.file_name_in(.Windows, p) ?? p.clone() }
+    if m.title.is_empty() { return "New note" }
+    if m.lang is .Some(l) && l == "env" { return std.text.trim(m.title.split("=")[0]) }
+    m.title.clone()
+}
+/// `KEY=value` with the value hidden.
+fn mask_env(line: str) -> str {
+    let eq = line.find("=") ?? line.len()
+    if eq == line.len() || std.text.trim(line[eq + 1..line.len()].clone()).is_empty() || std.text.trim_start(line).starts_with("#") { return line.clone() }
+    let key = line[0..eq].clone()
+    "$key=••••••"
+}
+
+/// A row of the history list: the line it was found on, and where in that line.
+struct Hit { id: u64, line: str, at: u64, len: u64 }
+fn search_note(m: Meta, text: str, query: str) -> Option<Hit> {
+    let env = if m.lang is .Some(l) { l == "env" } else { false }
+    if query.is_empty() {
+        let seen = false
+        let line = ""
+        for l in text[0..std.text.floor_char_boundary(text, std.num.min(text.len(), 2000u64))].clone().split("\n") {
+            let t = std.text.trim(l)
+            if t.is_empty() { continue }
+            if seen { line = t; break }
+            seen = true
+        }
+        return .Some(Hit { id: m.id, line: if env { mask_env(line) } else { shorten(line, 200) }, at: 0, len: 0 })
+    }
+    let at = std.text.find_fold_from(text, query, 0) ?? std.u64.MAX
+    if at == std.u64.MAX {
+        let named = (try std.text.find_fold_from(m.label(), query, 0)).is_ok()
+        return if named { .Some(Hit { id: m.id, line: "", at: 0, len: 0 }) } else { .None }
+    }
+    let raw: [u8] = text
+    let start = at
+    while start > 0 && raw[start - 1] != '\n' { start -= 1 }
+    let end = at
+    while end < raw.len() && raw[end] != '\n' { end += 1 }
+    if env { return .Some(Hit { id: m.id, line: mask_env(text[start..end].clone()), at: 0, len: 0 }) }
+    while start < at && (raw[start] == ' ' || raw[start] == '\t') { start += 1 }
+    // Start a long line near the match, so the match is in view.
+    if at - start > 40 { start = std.text.floor_char_boundary(text, at - 30) }
+    let stop = std.text.floor_char_boundary(text, std.num.min(end, start + 400))
+    let line = text[start..stop].clone()
+    .Some(Hit { id: m.id, line: line, at: std.num.min(at - start, stop - start), len: std.num.min(query.len(), stop - std.num.min(at, stop)) })
+}
+
+test "titles skip marks and never show a secret" {
+    assert first_line("\n## Plan\nx") == "Plan" && first_line("{\n  \"a\": 1") == "\"a\": 1" && first_line("---\n") == ""
+    assert first_line("আমার নোট\n") == "আমার নোট"
+    let m = Meta { title: "KEY=topsecret", lang: .Some("env") }
+    assert m.label() == "KEY" && mask_env("A=b") == "A=••••••" && mask_env("# a=b") == "# a=b"
+}
+test "history search finds a line and hides env values" {
+    let m = Meta { id: 3 }
+    assert search_note(m, "x\n  the Region is আ", "region") is .Some(h) && h.line == "the Region is আ" && h.line[h.at..h.at + h.len] == "Region"
+    assert search_note(Meta { id: 4, lang: .Some("env") }, "REGION=topsecret", "topsecret") is .Some(e) && !e.line.contains("topsecret")
+    assert search_note(m, "abc", "zzz").is_none()
+}
+test "the index survives damage and keeps its layout" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("tpad-blood")?
+        defer tmp.close_quiet()
+        let dir = tmp.join("home")?
+        std.sys.Fs.make_dir_all("$dir\\notes")?
+        std.sys.Fs.write_atomic(note_file(dir, 7), "# Keep me\nbody")?
+        std.sys.Fs.write_atomic("$dir\\index.json", "{broken")?
+        let ix = load_index(dir)
+        assert ix.notes.len() == 1 && ix.notes[0].title == "Keep me" && ix.next == 8
+        save_index(dir, std.json.encode(ix))?
+        save_index(dir, std.json.encode(ix))?
+        std.sys.Fs.write_atomic("$dir\\index.json", "")?
+        assert load_index(dir).notes[0].title == "Keep me"
+    }
+}

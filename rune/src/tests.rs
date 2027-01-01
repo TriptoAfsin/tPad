@@ -1,0 +1,287 @@
+//! Drives the real window tree headlessly: presses, keys, and what ends up on disk.
+use crate::icons as ic;
+use crate::{app::{App, MenuKind, Panel}, store::{Mode, Store}, ui};
+use rune::{Env, Key, KeyEvent, Mods, Runtime};
+use std::path::PathBuf;
+
+fn dir(n: &str) -> PathBuf { let d = std::env::temp_dir().join(format!("tpad-ui-{n}-{}", std::process::id())); let _ = std::fs::remove_dir_all(&d); d }
+fn start(d: &std::path::Path, files: Vec<PathBuf>) -> Runtime<App> {
+    let mut rt = Runtime::new(App::new(Store::at(d), files), ui::view, (900.0, 600.0), Env { system_dark: false, scale: 1.0 });
+    rt.poll = Some(|s, t, tx| s.poll(t, tx));
+    rt.on_key = Some(|s, e, tx| s.key(e, tx));
+    run(&mut rt, 30);
+    rt
+}
+fn run(rt: &mut Runtime<App>, n: usize) { for _ in 0..n { rt.frame(1.0 / 60.0); } }
+fn press(rt: &mut Runtime<App>, key: Key, mods: Mods) { rt.key(KeyEvent { key, mods }); run(rt, 2); }
+fn ctrl() -> Mods { Mods { cmd: true, ctrl: true, ..Mods::default() } }
+fn typed(rt: &mut Runtime<App>, s: &str) { for c in s.chars() { if c == '\n' { press(rt, Key::Enter, Mods::default()) } else { press(rt, Key::Text(c.to_string()), Mods::default()) } } }
+fn body(rt: &Runtime<App>) -> String { rt.state.cur().doc.text.to_string() }
+
+#[test] fn type_close_reopen_and_restart() {
+    let d = dir("life");
+    let mut rt = start(&d, vec![]);
+    typed(&mut rt, "- আমি\nmilk\n\nend");
+    assert_eq!(body(&rt), "- আমি\n- milk\nend");
+    run(&mut rt, 60);
+    press(&mut rt, Key::Command('t'), ctrl());
+    typed(&mut rt, "second");
+    assert_eq!(rt.state.live().count(), 2);
+    press(&mut rt, Key::Command('w'), ctrl());
+    run(&mut rt, 20);
+    assert_eq!((rt.state.notes.len(), rt.state.closed.len()), (1, 1));
+    press(&mut rt, Key::Command('t'), Mods { shift: true, ..ctrl() });
+    assert_eq!(body(&rt), "second");
+    rt.state.finish();
+    let rt = start(&d, vec![]);
+    assert_eq!((rt.state.notes.len(), body(&rt).as_str()), (2, "second"));
+    std::fs::remove_dir_all(&d).unwrap();
+}
+#[test] fn saved_within_a_second_without_closing() {
+    let d = dir("crash");
+    let mut rt = start(&d, vec![]);
+    typed(&mut rt, "keep");
+    run(&mut rt, 60);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let id = rt.state.active;
+    assert_eq!(Store::at(&d).text(id).unwrap(), "keep");
+    rt.state.finish();
+    std::fs::remove_dir_all(&d).unwrap();
+}
+#[test] fn private_notes_never_reach_the_disk() {
+    let d = dir("temp");
+    let mut rt = start(&d, vec![]);
+    typed(&mut rt, "secret");
+    run(&mut rt, 60);
+    let id = rt.state.active;
+    rt.state.finish();
+    assert!(d.join(format!("notes/{id}.txt")).exists());
+    let i = rt.state.ix(id).unwrap();
+    rt.state.notes[i].temp = true;
+    rt.state.notes[i].meta.pinned = false;
+    typed(&mut rt, "!");
+    press(&mut rt, Key::Command('w'), ctrl());
+    rt.state.finish();
+    assert!(!d.join(format!("notes/{id}.txt")).exists() && !std::fs::read_to_string(d.join("index.json")).unwrap().contains("secret"));
+    std::fs::remove_dir_all(&d).unwrap();
+}
+#[test] fn tabs_share_one_width_and_animate() {
+    let d = dir("tabs");
+    let mut rt = start(&d, vec![]);
+    let width = |rt: &Runtime<App>, id: u64| rt.presented(&format!("tab-{id}")).unwrap().0[2];
+    let first = rt.state.active;
+    let full = width(&rt, first);
+    press(&mut rt, Key::Command('t'), ctrl());
+    typed(&mut rt, "a much longer title than the other tab has");
+    let second = rt.state.active;
+    run(&mut rt, 30);
+    assert_eq!((width(&rt, first), width(&rt, second)), (full, full));
+    press(&mut rt, Key::Command('w'), ctrl());
+    run(&mut rt, 2);
+    let mid = width(&rt, second);
+    assert!(mid > 0.0 && mid < full, "shrinking: {mid} of {full}");
+    run(&mut rt, 20);
+    assert!(rt.presented(&format!("tab-{second}")).is_none());
+    for _ in 0..20 { press(&mut rt, Key::Command('t'), ctrl()); typed(&mut rt, "x"); }
+    run(&mut rt, 30);
+    let w: Vec<f32> = rt.state.live().map(|n| width(&rt, n.meta.id)).collect();
+    assert!(w.iter().all(|x| (x - w[0]).abs() < 0.01) && w[0] < full, "{w:?}");
+    rt.state.finish();
+    std::fs::remove_dir_all(&d).unwrap();
+}
+#[test] fn find_replace_and_undo() {
+    let d = dir("find");
+    let mut rt = start(&d, vec![]);
+    typed(&mut rt, "cat Cat dog");
+    press(&mut rt, Key::Command('h'), ctrl());
+    run(&mut rt, 10);
+    typed(&mut rt, "cat");
+    assert_eq!((rt.state.find.q.text.to_string().as_str(), rt.state.find.hits.len()), ("cat", 2));
+    rt.state.find.with = rune::TextEdit::new("cow");
+    run(&mut rt, 2);
+    rt.click_by_role("button", "Replace all"); run(&mut rt, 2);
+    assert_eq!(body(&rt), "cow cow dog");
+    press(&mut rt, Key::Escape, Mods::default());
+    run(&mut rt, 10);
+    press(&mut rt, Key::Command('z'), ctrl());
+    assert_eq!(body(&rt), "cat Cat dog");
+    rt.state.finish();
+    std::fs::remove_dir_all(&d).unwrap();
+}
+#[test] fn files_keep_endings_and_are_not_overwritten() {
+    let d = dir("files");
+    std::fs::create_dir_all(&d).unwrap();
+    let f = d.join("a.env");
+    std::fs::write(&f, "\u{feff}A=1\r\nB=2\r\n").unwrap();
+    let mut rt = start(&d.join("home"), vec![f.clone()]);
+    assert_eq!((rt.state.notes.len(), body(&rt).as_str(), rt.state.cur().lang()), (1, "A=1\nB=2\n", "env"));
+    rt.state.cur_mut().doc.set_caret(8);
+    typed(&mut rt, "C=3\n");
+    press(&mut rt, Key::Command('s'), ctrl());
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), "\u{feff}A=1\r\nB=2\r\nC=3\r\n");
+    typed(&mut rt, "D");
+    std::fs::write(&f, "theirs").unwrap();
+    press(&mut rt, Key::Command('s'), ctrl());
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), "theirs");
+    assert_eq!(rt.state.notice.as_ref().unwrap().fixes.len(), 2);
+    rt.state.finish();
+    std::fs::remove_dir_all(&d).unwrap();
+}
+#[test] fn right_click_menus_open_and_work() {
+    let d = dir("menu");
+    let mut rt = start(&d, vec![]);
+    typed(&mut rt, "hello world");
+    let end = body(&rt).len();
+    rt.state.cur_mut().doc.set_selection(0, end);
+    run(&mut rt, 2);
+    let [x, y, w, _] = rt.presented(&format!("ed-{}", rt.state.active)).unwrap().0;
+    rt.secondary_down(x + w * 0.1, y + 24.0); rt.secondary_up(x + w * 0.1, y + 24.0);
+    run(&mut rt, 20);
+    assert!(rt.state.menu.is_some());
+    rt.click_by_role("menuitem", "Change case");
+    run(&mut rt, 20);
+    rt.click_by_role("menuitem", "snake_case");
+    run(&mut rt, 20);
+    assert_eq!(body(&rt), "hello_world");
+    assert!(rt.state.menu.is_none());
+    rt.state.finish();
+    std::fs::remove_dir_all(&d).unwrap();
+}
+#[test] fn panels_and_views_switch() {
+    let d = dir("panel");
+    let mut rt = start(&d, vec![]);
+    press(&mut rt, Key::Command('e'), Mods { shift: true, ..ctrl() });
+    run(&mut rt, 30);
+    assert!(rt.state.set.shelf && rt.presented("shelf").unwrap().0[2] > 200.0);
+    press(&mut rt, Key::Command(','), ctrl());
+    run(&mut rt, 20);
+    assert!(rt.state.panel == Some(Panel::Settings));
+    rt.click_by_role("radio", "Carbon"); run(&mut rt, 2);
+    assert_eq!((rt.state.set.dark.as_str(), rt.state.set.mode), ("Carbon", Mode::System));
+    press(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.state.panel.is_none());
+    rt.state.finish();
+    std::fs::remove_dir_all(&d).unwrap();
+}
+#[test] fn the_keyboard_alone_is_enough() {
+    let d = dir("keys");
+    let mut rt = start(&d, vec![]);
+    let (none, sh) = (Mods::default(), Mods { shift: true, ..Mods::default() });
+    let csh = Mods { shift: true, ..ctrl() };
+    typed(&mut rt, "one"); press(&mut rt, Key::Enter, none); typed(&mut rt, "two");
+    // The right-click menu: opened, walked and used without a mouse.
+    for open in [(Key::Function(10), sh), (Key::ContextMenu, none)] {
+        press(&mut rt, open.0, open.1); run(&mut rt, 20);
+        assert!(rt.state.menu.as_ref().is_some_and(|m| m.kind == MenuKind::Editor));
+        press(&mut rt, Key::Escape, none); run(&mut rt, 20);
+        assert!(rt.state.menu.is_none());
+    }
+    press(&mut rt, Key::Function(10), sh); run(&mut rt, 20);
+    press(&mut rt, Key::Text("p".into()), none); run(&mut rt, 20);
+    assert!(rt.state.cur().meta.pinned && rt.state.menu.is_none(), "P is Pin note");
+    press(&mut rt, Key::Command('p'), csh); assert!(!rt.state.cur().meta.pinned);
+    // Lines.
+    press(&mut rt, Key::Command('d'), ctrl()); assert_eq!(body(&rt), "one\ntwo\ntwo");
+    press(&mut rt, Key::Command('k'), csh); assert_eq!(body(&rt), "one\ntwo");
+    press(&mut rt, Key::Command('g'), ctrl()); run(&mut rt, 20);
+    typed(&mut rt, "1"); press(&mut rt, Key::Enter, none); run(&mut rt, 20);
+    assert_eq!(rt.state.cur().doc.range(), (0, 0));
+    press(&mut rt, Key::Command('l'), ctrl()); assert_eq!(rt.state.cur().doc.selected(), "one\n");
+    press(&mut rt, Key::Command('u'), csh); assert_eq!(body(&rt), "ONE\ntwo");
+    // Page to tabs, a tab's own menu, and back.
+    press(&mut rt, Key::Command('t'), ctrl()); run(&mut rt, 20);
+    press(&mut rt, Key::Function(6), none); run(&mut rt, 4);
+    press(&mut rt, Key::Left, none); run(&mut rt, 20);
+    assert_eq!(body(&rt), "ONE\ntwo");
+    press(&mut rt, Key::Function(10), sh); run(&mut rt, 20);
+    let at = (rt.state.menu.as_ref().map(|m| matches!(m.kind, MenuKind::Editor)), rt.state.active);
+    assert!(rt.state.menu.as_ref().is_some_and(|m| matches!(m.kind, MenuKind::Tab(_))), "Shift+F10 on a tab: {at:?}");
+    press(&mut rt, Key::Escape, none); run(&mut rt, 20);
+    press(&mut rt, Key::Function(1), none); assert!(rt.state.panel == Some(Panel::Keys)); press(&mut rt, Key::Escape, none);
+    let wrap = rt.state.set.wrap;
+    press(&mut rt, Key::Text("z".into()), Mods { alt: true, ..none }); assert_ne!(rt.state.set.wrap, wrap);
+    rt.state.finish();
+    std::fs::remove_dir_all(&d).unwrap();
+}
+#[test] fn unsaved_files_show_a_dot_until_saved() {
+    let d = dir("dot");
+    std::fs::create_dir_all(&d).unwrap();
+    let f = d.join("a.txt");
+    std::fs::write(&f, "hi").unwrap();
+    let mut rt = start(&d, vec![f.clone()]);
+    assert!(rt.presented("unsaved").is_none());
+    typed(&mut rt, "x"); run(&mut rt, 90);
+    assert!(rt.presented("unsaved").is_some());
+    press(&mut rt, Key::Command('s'), ctrl()); run(&mut rt, 90);
+    std::thread::sleep(std::time::Duration::from_millis(150)); run(&mut rt, 30);
+    assert!(rt.presented("unsaved").is_none());
+    rt.state.finish();
+    std::fs::remove_dir_all(&d).unwrap();
+}
+#[test] fn every_menu_row_has_an_icon() {
+    let src = include_str!("ui.rs");
+    for f in ["item(\"", "tool(\"", "attempt(\"", "sub(m, \""] {
+        for x in src.split(f).skip(1) { let name = x.split('"').next().unwrap(); assert!(ic::for_menu(name).is_some(), "{name}"); }
+    }
+}
+#[test] fn split_panes_edit_their_own_note() {
+    let d = dir("split");
+    let mut rt = start(&d, vec![]);
+    typed(&mut rt, "left"); let a = rt.state.active;
+    press(&mut rt, Key::Command('\\'), ctrl()); run(&mut rt, 30);
+    let b = rt.state.active;
+    assert_eq!(rt.state.panes(), Some((a, b)));
+    typed(&mut rt, "right");
+    // Clicking the other pane and typing there changes only that note, and the panes stay put.
+    let [x, y, w, h] = rt.presented(&format!("ed-{a}")).unwrap().0;
+    rt.pointer_down(x + w * 0.5, y + h * 0.5); rt.pointer_up(x + w * 0.5, y + h * 0.5); run(&mut rt, 10);
+    assert_eq!((rt.state.active, rt.state.panes()), (a, Some((a, b))));
+    typed(&mut rt, "!");
+    assert_eq!(body(&rt), "left!");
+    press(&mut rt, Key::Function(6), Mods::default()); run(&mut rt, 10); typed(&mut rt, "!");
+    assert_eq!((rt.state.active, body(&rt).as_str()), (b, "right!"));
+    // Kept over a restart, and closing one pane's note leaves the other.
+    rt.state.finish();
+    let mut rt = start(&d, vec![]);
+    assert_eq!(rt.state.panes(), Some((a, b)));
+    press(&mut rt, Key::Command('w'), ctrl()); run(&mut rt, 30);
+    assert_eq!((rt.state.active, rt.state.panes(), body(&rt).as_str()), (a, None, "left!"));
+    rt.state.finish();
+    std::fs::remove_dir_all(&d).unwrap();
+}
+#[test] fn compares_notes_and_saved_files() {
+    let d = dir("diff");
+    std::fs::create_dir_all(&d).unwrap();
+    let f = d.join("a.txt");
+    std::fs::write(&f, "one\r\ntwo\r\n").unwrap();
+    let mut rt = start(&d, vec![f]);
+    typed(&mut rt, "x");
+    press(&mut rt, Key::Function(8), Mods::default()); run(&mut rt, 20);
+    assert!(rt.state.compare.is_some());
+    let c = &rt.state.diff.files()[0];
+    assert_eq!((c.additions(), c.deletions()), (1, 0), "only the typed line differs, not the line endings");
+    press(&mut rt, Key::Escape, Mods::default()); assert!(rt.state.compare.is_none());
+    press(&mut rt, Key::Command('\\'), ctrl()); run(&mut rt, 20);
+    typed(&mut rt, "other");
+    press(&mut rt, Key::Function(8), Mods::default()); run(&mut rt, 20);
+    assert_eq!(rt.state.compare.as_ref().unwrap().0, "a.txt");
+    press(&mut rt, Key::Function(7), Mods::default());
+    press(&mut rt, Key::Function(8), Mods::default()); assert!(rt.state.compare.is_none());
+    rt.state.finish();
+    std::fs::remove_dir_all(&d).unwrap();
+}
+#[test] fn a_word_longer_than_the_line_wraps() {
+    let d = dir("wrap");
+    let mut rt = start(&d, vec![]);
+    let long = "x".repeat(400);
+    let end = long.len();
+    rt.state.cur_mut().doc.insert(&long); rt.state.cur_mut().doc.set_selection(end, end);
+    run(&mut rt, 20);
+    let n = rt.state.cur().doc.text.len();
+    press(&mut rt, Key::Command('a'), ctrl());
+    press(&mut rt, Key::Down, Mods::default());
+    press(&mut rt, Key::Home, Mods::default());
+    assert!((1..n).contains(&rt.state.cur().doc.range().1), "the last row starts part of the way through the word");
+    rt.state.finish();
+    std::fs::remove_dir_all(&d).unwrap();
+}

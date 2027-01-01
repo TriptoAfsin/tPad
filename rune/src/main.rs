@@ -1,0 +1,58 @@
+#![windows_subsystem = "windows"]
+//! tPad: a fast notepad where a new tab is a new note.
+mod app; mod files; mod fonts; mod icons; mod lang; mod store; mod textops; mod themes; mod ui;
+use rune::{AppSpec, CpuFirst, Titlebar, WindowPlacement};
+use store::Frame;
+
+fn main() {
+    // A second launch hands its files to the window that's already open.
+    let headless = std::env::args().any(|a| a == "--snap" || a == "--tree");
+    let id = std::env::var("TPAD_HOME").map_or("tpad".into(), |h| format!("tpad-{:x}", files::hash(h.as_bytes())));
+    if !headless && !rune::single_instance(&id) { return; }
+    let spec = AppSpec {
+        min_size: Some((420.0, 320.0)),
+        families: ("Segoe UI Variable Text, Segoe UI", "Cascadia Mono, Consolas"),
+        on_key: Some(|s: &mut app::App, e, tx| s.key(e, tx)),
+        poll: Some(|s: &mut app::App, now, tx| s.poll(now, tx)),
+        // States for `--snap out.png --scene name`, with TPAD_HOME pointing at sample notes.
+        scenes: &[
+            ("shelf", |s| s.set.shelf = true),
+            ("menu", |s| { let n = s.cur().doc.text.find('\n').unwrap_or(0); s.cur_mut().doc.set_selection(0, n); s.open_menu((300.0, 90.0), app::MenuKind::Editor); s.menu.as_mut().unwrap().sub = Some("Change case"); }),
+            ("tab-menu", |s| { let id = s.active; s.open_menu((120.0, 30.0), app::MenuKind::Tab(id)) }),
+            ("find", |s| { s.find.open = true; s.find.replace = true; s.find.q = rune::TextEdit::new("the"); s.refresh() }),
+            ("history", |s| { s.show_history(); s.query = rune::TextEdit::new("region"); s.search() }),
+            ("settings", |s| s.panel = Some(app::Panel::Settings)),
+            ("keys", |s| s.panel = Some(app::Panel::Keys)),
+            ("split", |s| { let b = s.notes[2].meta.id; s.set.beside = Some(b); s.load_all() }),
+            ("diff", |s| {
+                let old = "service: web\nregion: ap-southeast-1\nreplicas: 2\n# scale later\nenv:\n  - LOG=debug\n  - PORT=80\n";
+                let new = "service: web\nregion: ap-southeast-1\nreplicas: 3\nenv:\n  - LOG=info\n  - PORT=80\n  - CACHE=on\n";
+                s.show_diff(("deploy.yaml, Monday", old), ("deploy.yaml", new), "deploy.yaml");
+            }),
+            ("goto", |s| s.goto = Some(rune::TextEdit::new("7"))),
+            ("unsaved", |s| { s.cur_mut().meta.path = Some("C:/work/release.md".into()); s.cur_mut().meta.dirty = true; s.notes[2].temp = true }),
+            ("numbers", |s| { s.set.numbers = true; let b = s.notes[1].meta.id; s.active = b; s.load_all() }),
+            ("empty", |s| { s.notes.truncate(1); s.cur_mut().doc = app::editor(String::new()); s.cur_mut().meta = store::Meta { id: s.active, ..Default::default() }; }),
+        ],
+        ..AppSpec::new("tPad", (960.0, 640.0), app::open, ui::view)
+    };
+    let mut app = rune::App::new(spec).titlebar(Titlebar::new(ui::BAR))
+        // Drawn on the processor: as quick as the graphics card here, for a third of the memory.
+        .cpu_first(CpuFirst::Only)
+        .on_placement(|s: &mut app::App, p, tx| {
+            if p.minimized || p.full_screen { return false; }
+            let (at, size) = p.restore.filter(|_| p.maximized).unwrap_or((p.position, p.content_size));
+            s.remember_frame(Frame { at, size, scale: p.scale, max: p.maximized }, tx);
+            false
+        })
+       .on_open_args(|s: &mut app::App, a, tx| s.open_args(a, tx))
+        .on_focus(|s, on, tx| if on { s.check_disk(tx) } else { s.flush() })
+        .on_close(|s, _| s.finish()).on_quit(|s, _| s.finish());
+    if !headless && let Some(f) = app::saved_frame() {
+        app = app.window_placement(WindowPlacement { position: f.at, content_position: f.at, content_size: f.size, scale: f.scale, maximized: f.max, ..WindowPlacement::default() });
+    }
+    app.run();
+}
+
+#[cfg(test)]
+mod tests;

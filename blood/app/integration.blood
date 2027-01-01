@@ -1,0 +1,670 @@
+namespace notepad
+
+test "Windows editor preserves multiline Unicode, edits and tab selection" {
+    provide { native.Desktop } {
+        assert native.Desktop.start(1) == 1
+        defer native.Desktop.finish()
+        let s = Session {}
+        assert append_tab(mut s, Document { text: "Hội An 📝\n中文\n" })
+        assert fetch(0)? == "Hội An 📝\n中文\n"
+        assert append_tab(mut s, Document {})
+        native.Desktop.insert(wide("new\ntext"))
+        assert native.Desktop.next() == 90
+        assert capture(mut s)
+        assert s.tabs[1].text == "new\ntext"
+        activate(mut s, 0)
+        s.wrap = false
+        s.theme = 1
+        appearance(s)
+        assert fetch(0)? == "Hội An 📝\n中文\n"
+        native.Desktop.replace(wide("a\nb\n"))
+        assert fetch(0)? == "a\nb\n"
+        native.Desktop.remove(0)
+        native.Desktop.select(0)
+        assert fetch(0)? == "new\ntext"
+    }
+}
+
+test "Windows file and session survive atomic replacement and restart" {
+    provide { std.sys.Host, native.Legacy } {
+        let tmp = std.r#test.TempDir.with_prefix("notepad-blood")?
+        defer tmp.close_quiet()
+        let file = tmp.join("Việt.txt")?
+        let path = tmp.join("session.json")?
+        let d = Document { text: "first\n", dirty: true }
+        store_file(mut d, file)?
+        assert std.sys.Fs.read_text(file)? == "first\r\n"
+        d.text = "second\n"
+        store_file(mut d, file)?
+        let s = Session {}
+        s.tabs.push(move d)
+        checkpoint(s, path)?
+        s.tabs[0].dirty = true
+        s.tabs[0].text = "unsaved\n"
+        checkpoint(s, path)?
+        let loaded = restore(path)?
+        assert loaded.tabs[0].text == "unsaved\n"
+        assert loaded.tabs[0].fingerprint == s.tabs[0].fingerprint
+        assert read_file(file)?.text == "second\n"
+    }
+}
+
+test "streaming large tabs keeps text across chunk boundaries and style changes" {
+    provide { native.Desktop } {
+        assert native.Desktop.start(1) == 1
+        defer native.Desktop.finish()
+        let s = Session {}
+        appearance(s)
+        // Place surrogate pairs across common 4/8/16 KiB buffer boundaries.
+        let line = std.text.repeat("a", 2047)
+        line.push("📝")
+        line.push(std.text.repeat("b", 2046))
+        line.push("🌷")
+        line.push(std.text.repeat("c", 4094))
+        line.push("🐈\n")
+        line.push(std.text.repeat("Hội An 📝 · 中文 · 안녕하세요 · مرحبا\n", 8192))
+        line.push("no trailing newline")
+        assert append_tab(mut s, Document { text: line.clone() })
+        assert fetch(0)? == line
+        s.wrap = false
+        s.theme = 1
+        appearance(s)
+        assert fetch(0)? == line
+        native.Desktop.insert(wide("prefix\n"))
+        assert native.Desktop.next() == 90
+        assert fetch(0)? == "prefix\n$line"
+    }
+}
+
+test "restored tabs defer native loading and preserve drafts" {
+    provide { native.Desktop } {
+        assert native.Desktop.start(1) == 1
+        defer native.Desktop.finish()
+        let s = Session {}
+        assert append_tab(mut s, Document { text: "active" })
+        s.tabs.push(Document { text: "draft 📝", dirty: true })
+        assert native.Desktop.reserve() == 1
+        label_tab(s, 1)
+        assert native.Desktop.ready(1) == 0
+        assert fetch(0)? == "active"
+        activate(mut s, 1)
+        assert fetch(0)? == "draft 📝"
+        native.Desktop.insert(wide("new "))
+        assert native.Desktop.next() == 90
+        activate(mut s, 0)
+        activate(mut s, 1)
+        assert fetch(0)? == "new draft 📝"
+    }
+}
+
+test "Blood-engine tabs round-trip encodings, line endings, conflicts, and cross-backend recovery" {
+    provide { std.sys.Host, native.Legacy } {
+        let tmp = std.r#test.TempDir.with_prefix("notepad-engine-p5")?
+        defer tmp.close_quiet()
+
+        // 1. Round-trip Unicode encodings & all 3 line endings through EngineTab.
+        let idx = 0u64
+        for enc in ["UTF-8", "UTF-8 BOM", "UTF-16 LE", "UTF-16 BE"] {
+            for eol in ["CRLF", "LF", "CR"] {
+                let p = tmp.join("u-$idx.txt")?
+                let tab = engine_tab_from_doc(Document {
+                    text: "Hội An 📝\n中文\n",
+                    encoding: enc.clone(),
+                    eol: eol.clone(),
+                    dirty: true,
+                })
+                store_engine_tab(mut tab, p)?
+                assert !tab.dirty
+                let reloaded = read_file(p)?
+                assert reloaded.text == "Hội An 📝\n中文\n"
+                assert reloaded.encoding == enc && reloaded.eol == eol
+                assert reloaded.fingerprint == tab.fingerprint
+                idx += 1u64
+            }
+        }
+
+        // 2. Round-trip legacy encodings (Windows-1252, Windows-1251, Shift_JIS).
+        let sjis_path = tmp.join("jp.txt")?
+        let sjis_tab = engine_tab_from_doc(Document {
+            text: "日本語\n",
+            encoding: "Shift_JIS",
+            eol: "CRLF",
+            dirty: true,
+        })
+        store_engine_tab(mut sjis_tab, sjis_path)?
+        let sjis_loaded = read_legacy(sjis_path, "Shift_JIS")?
+        assert sjis_loaded.text == "日本語\n" && sjis_loaded.eol == "CRLF"
+
+        // 3. External disk modification is detected via fingerprint mismatch.
+        let conflict_path = tmp.join("conflict.txt")?
+        let ctab = engine_tab_from_doc(Document { text: "v1\n", dirty: true })
+        store_engine_tab(mut ctab, conflict_path)?
+        std.sys.write_text(conflict_path, "external change\r\n")?
+        let disk_raw = std.sys.Fs.read(conflict_path)?
+        assert std.hash.xxh64(disk_raw, 0) != ctab.fingerprint
+
+        // 4. Cross-backend crash recovery: checkpoint from EngineSession -> restore in RichEdit Session!
+        let sess_path = tmp.join("session.json")?
+        let clean_path = tmp.join("clean.txt")?
+        let clean_tab = engine_tab_from_doc(Document { text: "saved on disk\n", dirty: true })
+        store_engine_tab(mut clean_tab, clean_path)?
+
+        let draft_tab = engine_tab_from_doc(Document { text: "unsaved ", dirty: true, eol: "LF" })
+        let _ = draft_tab.ed.dispatch(.Move { motion: .DocEnd, extend: false })?
+        let _ = draft_tab.ed.dispatch(.InsertText { text: "Việt 📝\nline 2" })?
+        draft_tab.dirty = true
+
+        let es = EngineSession {
+            tabs: [move clean_tab, move draft_tab],
+            active: 1u64,
+            theme: 1u64,
+            zoom: 120u64,
+            wrap: false,
+            pinned: false,
+            recovered: [],
+            search_query: "",
+            search_opts: engine.SearchOptions.default(),
+        }
+        checkpoint_engine(es, sess_path)?
+
+        // Update clean file on disk; fallback restore must refresh clean tab and keep dirty draft.
+        std.sys.write_text(clean_path, "refreshed on disk\r\n")?
+        let fallback = restore(sess_path)?
+        assert fallback.tabs.len() == 2u64
+        assert fallback.active == 1u64
+        assert fallback.theme == 1u64
+        assert fallback.zoom == 120u64
+        assert !fallback.wrap
+        assert !fallback.tabs[0u64].dirty && fallback.tabs[0u64].text == "refreshed on disk\n"
+        assert fallback.tabs[1u64].dirty && fallback.tabs[1u64].text == "unsaved Việt 📝\nline 2"
+        assert fallback.tabs[1u64].eol == "LF"
+    }
+}
+
+test "Blood-engine hidden host window runs tabs, editing, undo/redo, and DirectWrite sync" {
+    provide { native.Desktop, native.ViewportHost } {
+        assert native.Desktop.start(3) == 1
+        defer native.Desktop.finish()
+        assert native.ViewportHost.active_handle() != 0u64
+
+        let es = EngineSession {
+            tabs: [],
+            active: 0u64,
+            theme: 0u64,
+            zoom: 100u64,
+            wrap: true,
+            pinned: false,
+            recovered: [],
+            search_query: "",
+            search_opts: engine.SearchOptions.default(),
+        }
+        engine_appearance(es)
+        assert engine_append_tab(mut es, Document { text: "Hội An 📝\nsecond" })
+        assert engine_append_tab(mut es, Document { text: "tab two" })
+        assert es.active == 1u64
+
+        assert engine_apply_command(mut es, .Move { motion: .DocEnd, extend: false })
+        assert engine_apply_command(mut es, .InsertText { text: " edited" })
+        assert es.tabs[1u64].dirty
+        assert es.tabs[1u64].ed.text() == "tab two edited"
+        assert engine_apply_command(mut es, .Undo)
+        assert es.tabs[1u64].ed.text() == "tab two"
+        assert engine_apply_command(mut es, .Redo)
+        assert es.tabs[1u64].ed.text() == "tab two edited"
+
+        es.theme = 1u64
+        es.wrap = false
+        es.zoom = 120u64
+        engine_appearance(es)
+        engine_activate(mut es, 0u64)
+        assert es.tabs[0u64].ed.text() == "Hội An 📝\nsecond"
+    }
+}
+
+test "checkpoint and save exclude uncommitted composition over a draft" {
+    provide { std.sys.MemFs, native.Legacy, native.ViewportHost } {
+        let s = Session {}
+        s.tabs.push(Document { text: "my draft", dirty: true })
+        let es = engine_session_from_restored(move s)
+        es.tabs[0].ed.set_selections(engine.SelectionSet.single(engine.Selection.new(3u64, 8u64)))?
+        let _ = engine_apply_command(mut es, .ImeStart)
+        let _ = engine_apply_command(mut es, .ImeUpdate { text: "X", cursor_rel_bytes: 1u64 })
+        checkpoint_engine(es, "session.json")?
+        assert restore("session.json")?.tabs[0].text == "my draft"
+        store_engine_tab(mut es.tabs[0], "draft.txt")?
+        assert std.sys.Fs.read_text("draft.txt")? == "my draft"
+        assert es.tabs[0].ed.text() == "my X"
+        let _ = engine_apply_command(mut es, .ImeCommit { text: "note" })
+        assert es.tabs[0].dirty
+        assert engine_apply_command(mut es, .Undo)
+        assert !es.tabs[0].dirty && es.tabs[0].ed.text() == "my draft"
+        assert engine_apply_command(mut es, .Redo)
+        assert es.tabs[0].dirty
+    }
+}
+
+test "undo preserves restored drafts and pending file format changes" {
+    provide { native.ViewportHost } {
+        let s = Session {}
+        s.tabs.push(Document { text: "draft", dirty: true })
+        let es = engine_session_from_restored(move s)
+        assert engine_apply_command(mut es, .InsertText { text: "x" })
+        assert engine_apply_command(mut es, .Undo)
+        assert es.tabs[0].dirty
+        assert engine_apply_command(mut es, .SelectAll)
+        assert !engine_apply_command(mut es, .Paste { text: "" })
+        assert es.tabs[0].ed.selected_text()? == "draft"
+        // A missing host cannot accept a cut. Preserve the selection and draft.
+        assert !engine_apply_command(mut es, .Cut)
+        assert es.tabs[0].ed.selected_text()? == "draft"
+    }
+}
+
+test "viewport reveals navigation targets and measures wrapped lines" {
+    provide { native.Desktop, native.ViewportHost } {
+        assert native.Desktop.start(3) == 1
+        defer native.Desktop.finish()
+        let es = engine_session_from_restored(Session {})
+        engine_appearance(es)
+        assert engine_append_tab(mut es, Document { text: std.text.repeat("test\n", 1000u64) })
+        assert engine_apply_command(mut es, .Move { motion: .DocEnd, extend: false })
+        engine_sync_viewport(mut es)
+        let vis = es.tabs[0].vp.visible_lines(es.tabs[0].ed.buffer())
+        assert vis.end_line == 1001u64
+        let _ = es.tabs[0].ed.go_to_line(10u64)?
+        engine_sync_viewport(mut es)
+        assert es.tabs[0].vp.scroll_state().top_line == 9u64
+        engine_pan(mut es.tabs[0], 200.0, 0.0)
+        engine_refresh(mut es, false)
+        assert es.tabs[0].vp.scroll_state().top_line > 9u64
+        assert engine_append_tab(mut es, Document { text: std.text.repeat("long text ", 2000u64) })
+        assert es.tabs[1].top_height > 100.0
+        assert es.tabs[1].vp.cached_count() > 0u64
+        engine_pan(mut es.tabs[1], 1000000.0, 0.0)
+        engine_refresh(mut es, false)
+        engine_pan(mut es.tabs[1], 100.0, 0.0)
+        engine_refresh(mut es, false)
+        assert es.tabs[1].top_window is .Some(win) && win.start.value > 0u64
+        assert engine_apply_command(mut es, .Move { motion: .DocEnd, extend: false })
+        engine_sync_viewport(mut es)
+        let h = native.ViewportHost.active_handle()
+        let xy = Vec.filled<f32>(3u64, 0.0f32)
+        let rows = Vec.filled<u32>(1u64, 0u32)
+        assert native.ViewportHost.query_caret(h, 0u64, 20000u32, mut xy, mut rows) == 1
+        assert xy[1] >= 0.0f32 && xy[1].to_f64() < es.tabs[1].vp.config().height_dip()
+        es.wrap = false
+        engine_appearance(es)
+        engine_sync_viewport(mut es)
+        assert native.ViewportHost.query_caret(h, 0u64, 20000u32, mut xy, mut rows) == 1
+        assert xy[0] >= 0.0f32 && xy[0].to_f64() < es.tabs[1].vp.config().width_dip()
+    }
+}
+
+test "Alt Shift mouse drag keeps a grapheme column anchor" {
+    provide { native.ViewportHost } {
+        let s = Session {}
+        s.tabs.push(Document { text: "📝ab\nébc\nxcd" })
+        let es = engine_session_from_restored(move s)
+        assert engine_pointer(mut es, engine.Utf16Pos.new(0u64, 2u64), 5u64, 1u64, false)
+        assert engine_pointer(mut es, engine.Utf16Pos.new(1u64, 3u64), 5u64, 0u64, true)
+        assert es.tabs[0].ed.selected_text()? == "ab\nbc"
+        assert engine_pointer(mut es, engine.Utf16Pos.new(2u64, 2u64), 0u64, 0u64, true)
+        assert es.tabs[0].ed.selected_text()? == "a\nb\nc"
+        assert engine_apply_command(mut es, .InsertText { text: "!" })
+        assert es.tabs[0].ed.text() == "📝!b\né!c\nx!d"
+        assert engine_apply_command(mut es, .Undo)
+        assert !es.tabs[0].dirty
+    }
+}
+
+test "Phase 11 file integrity: mixed line lengths, encodings, failed save, and external change" {
+    provide { std.sys.Host, native.Legacy } {
+        let tmp = std.r#test.TempDir.with_prefix("notepad-p11-integrity")?
+        defer tmp.close_quiet()
+
+        // 1. Round-trip Vietnamese, ZWJ/flag emoji, empty lines, and a 20 KiB line across all Unicode encodings and EOLs.
+        let long_seg = std.text.repeat("Hội An 📝 ", 1400u64) // ~21 KiB line
+        let payload = "\nViệt Nam 🇻🇳 · 👨‍👩‍👧‍👦\n$long_seg\nshort\nno-trailing-nl"
+        let idx = 0u64
+        for enc in ["UTF-8", "UTF-8 BOM", "UTF-16 LE", "UTF-16 BE"] {
+            for eol in ["CRLF", "LF", "CR"] {
+                let p = tmp.join("mix-$idx.txt")?
+                let tab = engine_tab_from_doc(Document {
+                    text: payload.clone(),
+                    encoding: enc.clone(),
+                    eol: eol.clone(),
+                    dirty: true,
+                })
+                store_engine_tab(mut tab, p)?
+                assert !tab.dirty
+                let reloaded = read_file(p)?
+                assert reloaded.text == payload
+                assert reloaded.encoding == enc && reloaded.eol == eol
+                assert reloaded.fingerprint == tab.fingerprint
+                idx += 1u64
+            }
+        }
+
+        // 2. Legacy round-trip: GB18030 & UTF-7 (full Vietnamese + emoji), Windows-1258 (Đ), Windows-1252 (Café €).
+        for enc in ["GB18030", "UTF-7"] {
+            let lp = tmp.join("leg-$enc.txt")?
+            let ltab = engine_tab_from_doc(Document {
+                text: "Hội An 📝\nLine 2",
+                encoding: enc.clone(),
+                eol: "LF",
+                dirty: true,
+            })
+            store_engine_tab(mut ltab, lp)?
+            let lreloaded = read_legacy(lp, enc)?
+            assert lreloaded.text == "Hội An 📝\nLine 2" && lreloaded.eol == "LF"
+        }
+        let vn_path = tmp.join("vn1258.txt")?
+        let vn_tab = engine_tab_from_doc(Document {
+            text: "Đà Nẵng\nLine 2",
+            encoding: "Windows-1258",
+            eol: "LF",
+            dirty: true,
+        })
+        let vn_try: Option<()> = try store_engine_tab(mut vn_tab, vn_path)
+        assert vn_try.is_none() // Precomposed ẵ/à must not silently lose fidelity in CP1258.
+        let vn_valid = engine_tab_from_doc(Document {
+            text: "Đông\nLine 2",
+            encoding: "Windows-1258",
+            eol: "LF",
+            dirty: true,
+        })
+        store_engine_tab(mut vn_valid, vn_path)?
+        let vn_reloaded = read_legacy(vn_path, "Windows-1258")?
+        assert vn_reloaded.text == "Đông\nLine 2" && vn_reloaded.eol == "LF"
+
+        // 3. Simulate failed save (lossy encoding refusal AND unwritable target path):
+        // original bytes on disk MUST survive intact and unsaved edits MUST remain available.
+        let safe_path = tmp.join("original.txt")?
+        let tab = engine_tab_from_doc(Document {
+            text: "original disk content\n",
+            encoding: "UTF-8",
+            eol: "CRLF",
+            dirty: true,
+        })
+        store_engine_tab(mut tab, safe_path)?
+        let orig_bytes = std.sys.Fs.read(safe_path)?
+        let orig_fp = tab.fingerprint
+
+        // Edit in memory with emoji, switch encoding to Windows-1252 -> save MUST fail cleanly.
+        let _ = tab.ed.dispatch(.Move { motion: .DocEnd, extend: false })?
+        let _ = tab.ed.dispatch(.InsertText { text: "unsaved 📝 edit" })?
+        tab.encoding = "Windows-1252"
+        tab.unsaved_base = true
+        tab.refresh_dirty()
+        assert tab.dirty
+        let fail_enc: Option<()> = try store_engine_tab(mut tab, safe_path)
+        assert fail_enc.is_none()
+        assert std.sys.Fs.read(safe_path)? == orig_bytes
+        assert tab.dirty && tab.fingerprint == orig_fp
+        assert tab.ed.text() == "original disk content\nunsaved 📝 edit"
+
+        // Simulate failed save due to missing parent directory.
+        tab.encoding = "UTF-8"
+        let bad_path = tmp.join("no_such_dir/sub/out.txt")?
+        let fail_io: Option<()> = try store_engine_tab(mut tab, bad_path)
+        assert fail_io.is_none()
+        assert std.sys.Fs.read(safe_path)? == orig_bytes
+        assert tab.dirty && tab.ed.text() == "original disk content\nunsaved 📝 edit"
+
+        // 4. External file change detection: original disk bytes updated externally, fingerprint mismatches,
+        // editor preserves unsaved text and can Save As to a separate path cleanly.
+        std.sys.write_text(safe_path, "external editor wrote this\r\n")?
+        let ext_raw = std.sys.Fs.read(safe_path)?
+        assert std.hash.xxh64(ext_raw, 0) != tab.fingerprint
+        let alt_path = tmp.join("saved-as.txt")?
+        store_engine_tab(mut tab, alt_path)?
+        assert !tab.dirty
+        assert read_file(safe_path)?.text == "external editor wrote this\n"
+        assert read_file(alt_path)?.text == "original disk content\nunsaved 📝 edit"
+    }
+}
+
+test "Phase 11 sustained editing checkpoints exclude IME and recover identically across backends" {
+    provide { std.sys.Host, native.Legacy, native.ViewportHost } {
+        let tmp = std.r#test.TempDir.with_prefix("notepad-p11-recovery")?
+        defer tmp.close_quiet()
+        let sess_path = tmp.join("session.json")?
+
+        let es = EngineSession {
+            tabs: [
+                engine_tab_from_doc(Document { text: "tab0:", dirty: true }),
+                engine_tab_from_doc(Document { text: "tab1:", dirty: true }),
+                engine_tab_from_doc(Document { text: "tab2:", dirty: true }),
+            ],
+            active: 0u64,
+            theme: 1u64,
+            zoom: 110u64,
+            wrap: true,
+            pinned: false,
+            recovered: [],
+            search_query: "",
+            search_opts: engine.SearchOptions.default(),
+        }
+
+        // Repeatable sequence of typing, paste, undo, redo, tab switches, and checkpoints.
+        for step in 0u64..15u64 {
+            let ti = step % 3u64
+            es.active = ti
+            let _ = engine_apply_command(mut es, .Move { motion: .DocEnd, extend: false })
+            let _ = engine_apply_command(mut es, .InsertText { text: " s$step" })
+            if step % 2u64 == 0u64 {
+                let _ = engine_apply_command(mut es, .Paste { text: "|Hội📝" })
+            }
+            if step % 3u64 == 1u64 {
+                let _ = engine_apply_command(mut es, .Undo)
+                let _ = engine_apply_command(mut es, .Redo)
+            }
+            // Start an uncommitted IME composition on every 5th step right before checkpoint!
+            let composing = step % 5u64 == 4u64
+            if composing {
+                let _ = engine_apply_command(mut es, .ImeStart)
+                let _ = engine_apply_command(mut es, .ImeUpdate { text: "UNCOMMITTED_IME", cursor_rel_bytes: 15u64 })
+            }
+            let expected0 = es.tabs[0].ed.committed_text()
+            let expected1 = es.tabs[1].ed.committed_text()
+            let expected2 = es.tabs[2].ed.committed_text()
+            assert !expected0.contains("UNCOMMITTED_IME")
+            assert !expected1.contains("UNCOMMITTED_IME")
+            assert !expected2.contains("UNCOMMITTED_IME")
+
+            checkpoint_engine(es, sess_path)?
+            let restored_rich = restore(sess_path)?
+            assert restored_rich.tabs.len() == 3u64
+            assert restored_rich.tabs[0].text == expected0
+            assert restored_rich.tabs[1].text == expected1
+            assert restored_rich.tabs[2].text == expected2
+            let restored_eng = engine_session_from_restored(move restored_rich)
+            assert restored_eng.tabs[0].ed.text() == expected0
+            assert restored_eng.tabs[1].ed.text() == expected1
+            assert restored_eng.tabs[2].ed.text() == expected2
+
+            if composing {
+                let _ = engine_apply_command(mut es, .ImeCancel)
+            }
+        }
+    }
+}
+
+test "Phase 12 folded document preserves full saved text, reveals Find/GoToLine, and recovers across backends" {
+    provide { std.sys.Host, native.Desktop, native.ViewportHost, native.Legacy } {
+        assert native.Desktop.start(3) == 1
+        defer native.Desktop.finish()
+
+        let tmp = std.r#test.TempDir.with_prefix("notepad-p12-fold")?
+        defer tmp.close_quiet()
+        let src_path = tmp.join("folded.ts")?
+        let sess_path = tmp.join("session.json")?
+        let code = "export function calc() {\n    const hidden_vn = \"Hội An 📝\";\n    return hidden_vn;\n}\nexport const tail = 1;\n"
+
+        let es = engine_session_from_restored(Session {})
+        engine_appearance(es)
+        assert engine_append_tab(mut es, Document { text: code.clone(), dirty: true })
+
+        // Fold line 0 (hides lines 1..2).
+        assert es.tabs[0].folds.toggle_at(es.tabs[0].ed.buffer(), 0u64, engine.DEFAULT_TAB_WIDTH)
+        assert es.tabs[0].folds.is_line_hidden(1u64) && es.tabs[0].folds.is_line_hidden(2u64)
+        engine_sync_viewport(mut es)
+
+        // Saving while folded MUST write the full unmodified text including hidden lines!
+        store_engine_tab(mut es.tabs[0], src_path)?
+        assert read_file(src_path)?.text == code
+
+        // Edit line 4 (below fold) while lines 1..2 stay folded, checkpoint, and verify full text recovery!
+        let _ = es.tabs[0].ed.go_to_line(5u64)?
+        assert engine_apply_command(mut es, .InsertText { text: "// edited\n" })
+        assert es.tabs[0].folds.is_line_hidden(1u64)
+        let full_edited = es.tabs[0].ed.text()
+        checkpoint_engine(es, sess_path)?
+        let restored = restore(sess_path)?
+        assert restored.tabs[0].text == full_edited
+
+        // Find inside folded block + engine_sync_viewport reveals the hidden line!
+        let r_opts = engine.SearchOptions { case_sensitive: false, whole_word: false, wrap_around: true, use_regex: true }
+        let hit = es.tabs[0].ed.find_next("Hội\\s+An", r_opts)?
+        assert hit.is_some()
+        engine_sync_viewport(mut es)
+        assert !es.tabs[0].folds.is_line_hidden(1u64)
+    }
+}
+
+test "undo from the keyboard closes the suggestion list" {
+    provide { native.Desktop, native.ViewportHost } {
+        assert native.Desktop.start(3) == 1
+        defer native.Desktop.finish()
+        let es = engine_session_from_restored(Session {})
+        assert engine_append_tab(mut es, Document { text: "alphabet = keep_this_text\n" })
+        let _ = es.tabs[0].ed.go_to_line(2u64)?
+        assert engine_apply_command(mut es, .InsertText { text: "alph" })
+        let _ = engine_command(mut es, 144)
+        assert es.tabs[0].completion.is_some()
+        let _ = engine_command(mut es, 70)
+        assert es.tabs[0].ed.text() == "alphabet = keep_this_text\n"
+        assert es.tabs[0].completion.is_none()
+    }
+}
+
+test "the wheel scrolls past a collapsed fold with word wrap on" {
+    provide { native.Desktop, native.ViewportHost } {
+        assert native.Desktop.start(3) == 1
+        defer native.Desktop.finish()
+        let es = engine_session_from_restored(Session {})
+        engine_appearance(es)
+        assert es.wrap
+        let text = "a\nb\nc\nhead {\n${std.text.repeat("    body\n", 500u64)}}\n${std.text.repeat("after\n", 300u64)}"
+        assert engine_append_tab(mut es, Document { text: move text })
+        es.tabs[0].toggle_fold(3u64)
+        assert es.tabs[0].folds.is_line_hidden(4u64)
+        engine_refresh(mut es, false)
+        for _ in 0u64..20u64 {
+            engine_pan(mut es.tabs[0], 48.0, 0.0)
+            engine_refresh(mut es, false)
+        }
+        assert es.tabs[0].vp.scroll_state().top_line > 520u64
+        for _ in 0u64..40u64 {
+            engine_pan(mut es.tabs[0], -48.0, 0.0)
+            engine_refresh(mut es, false)
+        }
+        assert es.tabs[0].vp.scroll_state().top_line == 0u64
+        assert es.tabs[0].folds.is_line_hidden(4u64)
+    }
+}
+
+test "folding keeps the block closed and leaves the view in place" {
+    provide { native.Desktop, native.ViewportHost } {
+        assert native.Desktop.start(3) == 1
+        defer native.Desktop.finish()
+        let es = engine_session_from_restored(Session {})
+        engine_appearance(es)
+        let text = "fn a() {\n    one\n    two\n}\n${std.text.repeat("x\n", 200u64)}fn b() {\n    three\n}\n${std.text.repeat("y\n", 200u64)}"
+        assert engine_append_tab(mut es, Document { text: move text })
+
+        // Toggle Fold with the caret inside the block moves the caret to the header.
+        let _ = es.tabs[0].ed.go_to_line(3u64)?
+        let reveal = engine_command(mut es, 145)
+        engine_refresh(mut es, reveal)
+        assert es.tabs[0].folds.is_line_hidden(2u64)
+        assert es.tabs[0].ed.primary_selection() == engine.Selection.caret("fn a() {".len())
+
+        // Fold All with the caret inside another block keeps every fold.
+        let _ = engine_command(mut es, 146)
+        let _ = es.tabs[0].ed.go_to_line(3u64)?
+        reveal = engine_command(mut es, 147)
+        engine_refresh(mut es, reveal)
+        assert es.tabs[0].folds.collapsed_count() == 2u64
+
+        // A gutter click far from the caret does not scroll back to the caret.
+        es.tabs[0].vp.scroll_to_line(es.tabs[0].ed.buffer(), 200u64)
+        es.tabs[0].toggle_fold(204u64)
+        engine_refresh(mut es, false)
+        assert es.tabs[0].folds.collapsed_count() == 1u64
+        assert es.tabs[0].vp.scroll_state().top_line == 200u64
+    }
+}
+
+test "edits around a fold never hide unrelated lines" {
+    provide { native.Desktop, native.ViewportHost } {
+        assert native.Desktop.start(3) == 1
+        defer native.Desktop.finish()
+        let es = engine_session_from_restored(Session {})
+        let code = "1\n2\n3\n4\n5\n6\n7\n8\nhead {\n    one\n    two\n}\nplain 1\nplain 2\ntail {\n    three\n}\nend\n"
+        assert engine_append_tab(mut es, Document { text: move code })
+        let _ = engine_command(mut es, 147)
+        assert es.tabs[0].folds.collapsed_count() == 2u64
+
+        // Delete through the first fold: it goes away, and the second one follows its text.
+        let start = es.tabs[0].ed.buffer().line_start_byte(7u64)?.value
+        let end = es.tabs[0].ed.buffer().line_start_byte(12u64)?.value
+        es.tabs[0].ed.set_selections(engine.SelectionSet.single(engine.Selection.new(start, end)))?
+        assert engine_apply_command(mut es, .DeleteForward)
+        assert es.tabs[0].folds.regions() == [engine.FoldRegion.new(9u64, 10u64)]
+        es.tabs[0].ed.set_selections(engine.SelectionSet.single(engine.Selection.new(0u64, start)))?
+        assert engine_apply_command(mut es, .DeleteForward)
+        assert es.tabs[0].ed.text().starts_with("plain 1\nplain 2\ntail {")
+        assert es.tabs[0].folds.regions() == [engine.FoldRegion.new(2u64, 3u64)]
+
+        // Enter over a selection and Backspace at a line start shift the fold too.
+        es.tabs[0].ed.set_selections(engine.SelectionSet.single(engine.Selection.new(0u64, 10u64)))?
+        assert engine_enter(mut es.tabs[0])
+        assert es.tabs[0].folds.regions() == [engine.FoldRegion.new(2u64, 3u64)]
+        es.tabs[0].ed.set_caret(1u64)?
+        assert engine_apply_command(mut es, .Backspace)
+        assert es.tabs[0].ed.buffer().line_text(1u64)? == "tail {"
+        assert es.tabs[0].folds.regions() == [engine.FoldRegion.new(1u64, 2u64)]
+    }
+}
+
+test "replacing text above a fold keeps it on the same lines or opens it" {
+    provide { native.Desktop, native.ViewportHost } {
+        assert native.Desktop.start(3) == 1
+        defer native.Desktop.finish()
+        let es = engine_session_from_restored(Session {})
+        assert engine_append_tab(mut es, Document { text: "NL\nNL\nhead {\n    one\n}\nplain\n" })
+        let _ = engine_command(mut es, 147)
+        let opts = engine.SearchOptions.default()
+
+        es.tabs[0].ed.set_selections(engine.SelectionSet.single(engine.Selection.new(0u64, 2u64)))?
+        assert engine_replace(mut es.tabs[0], "NL", "a\nb", opts)
+        assert es.tabs[0].folds.regions() == [engine.FoldRegion.new(3u64, 4u64)]
+        assert engine_replace_all(mut es.tabs[0], "NL", "c\nd", opts)? == 1u64
+        assert es.tabs[0].folds.is_empty()
+    }
+}
+
+test "Find Next on selected text ignores a leftover regex setting" {
+    provide { native.Desktop, native.ViewportHost } {
+        assert native.Desktop.start(3) == 1
+        defer native.Desktop.finish()
+        let es = engine_session_from_restored(Session {})
+        assert engine_append_tab(mut es, Document { text: "a.c abc a.c" })
+        es.search_opts = engine.SearchOptions { use_regex: true, case_sensitive: true, ..es.search_opts }
+        es.tabs[0].ed.set_selections(engine.SelectionSet.single(engine.Selection.new(0u64, 3u64)))?
+        let _ = engine_command(mut es, 102)
+        assert es.tabs[0].ed.primary_selection() == engine.Selection.new(8u64, 11u64)
+        assert es.search_opts.case_sensitive
+    }
+}

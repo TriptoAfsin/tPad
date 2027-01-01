@@ -1,0 +1,133 @@
+# tPad: locked feature set (v1)
+
+The fastest place on Windows to dump text and find it again. Windows 10/11, x64.
+
+tPad is built twice, once in **Rust + Rune** (`rune/`) and once in **Blood** (`blood/`), from this one spec. The two are
+then compared with the scorecard at the end, and one is kept.
+
+## Promises
+
+1. **Instant.** You can type within 100 ms of launch.
+2. **Never loses text.** Everything typed is on disk within 1 second, also after a crash. No save prompt for notes.
+3. **Quiet.** No AI, no account, no telemetry, no network access at all. "Search Google" hands the text to your browser, only when you click it.
+
+## Features
+
+Every item has an ID so each build can be checked against it.
+
+### Notes (the product)
+| ID | Feature |
+|---|---|
+| N1 | Ctrl+T or Ctrl+N opens a new tab, which is a new note. No name, no dialog |
+| N2 | Notes save themselves. The title is the first non-empty line until you rename it |
+| N3 | Closing a tab keeps the note in history. Ctrl+Shift+T brings the last one back |
+| N4 | History searches the full text of every open and closed note |
+| N5 | On start, the tabs, the active tab and the caret position come back |
+| N6 | "Don't remember this note": kept in memory only, never written to disk, gone when closed |
+| N7 | Pin a note so it stays first and survives "Close others" |
+
+### Files
+| ID | Feature |
+|---|---|
+| F1 | Open and save ordinary files. Encoding (UTF-8, UTF-8 BOM, UTF-16) and line endings are kept as they were |
+| F2 | Saving is atomic: write beside the file, then rename. A failed save leaves the old file whole |
+| F3 | A file changed by another program is never overwritten silently |
+| F4 | Files can be opened from the command line |
+
+### Writing
+| ID | Feature |
+|---|---|
+| W1 | Undo and redo per note, word wrap toggle, line numbers, zoom (Ctrl+wheel, Ctrl+0) |
+| W2 | Find and replace with match count, match case, whole word |
+| W3 | Lists continue on Enter (`-`, `1.`, `- [ ]`). Enter on an empty item ends the list |
+| W4 | Ctrl+B, Ctrl+I, Ctrl+K and Ctrl+Enter (tick a checkbox) in Markdown |
+| W5 | Move lines (Alt+Up/Down), duplicate line (Shift+Alt+Down), smart indent, Tab and Shift+Tab on a selection |
+| W6 | Live count of words, characters and the selection |
+| W7 | Unicode throughout: Bangla, Arabic, Chinese, combining marks and emoji show, type (IME), search and save correctly. The caret and Backspace never split a character |
+| W8 | Spell check with Windows' own dictionaries, so nothing is sent anywhere. On in plain text and Markdown, off in code. One switch turns it off |
+
+### Compare
+| ID | Feature |
+|---|---|
+| D1 | Compare two notes, a file with its saved copy, or a note with the clipboard. Side by side or in one column, changed words marked |
+| D2 | F7 and Shift+F7 step through the changes. The comparison can be copied as a patch |
+
+### Code and config
+| ID | Feature |
+|---|---|
+| C1 | Highlighting: JSON, YAML, TOML, INI, .env, XML, Markdown, shell, PowerShell, SQL, JS/TS, Python, Rust, HTML, CSS |
+| C2 | Language comes from the file name, or is guessed from the content when text is pasted into an empty note |
+| C3 | `.env` values are masked when history shows them |
+
+### Themes
+| ID | Feature |
+|---|---|
+| T1 | Four light themes: Light, Paper, Latte, Solarized. Six dark themes: Dark, Carbon, Charcoal, Ink, Nord, Mocha |
+| T2 | You pick one light and one dark theme. Mode is System, Light or Dark, and System follows Windows live |
+| T3 | A JSON file dropped in the `themes` folder becomes a theme, listed under light or dark |
+| T4 | Body text is at least 7:1 against the background in every built-in theme, other text at least 4.5:1 |
+| T6 | Accent colour: the theme's own, the one Windows uses, eight presets or any hex code. It is lightened or darkened until it reads at 4.5:1 on the theme |
+| T5 | Settings picks the editor's font from the fonts installed in Windows, shown in their own typeface, and its size from 9 to 32. Zoom works on top of that size |
+
+### Right-click
+
+One menu that changes with what you clicked. Actions that can't work are left out, not greyed out. Every row has an icon,
+and the whole menu works from the keyboard: Shift+F10 or the Menu key opens it, arrows or a row's first letter pick.
+
+| ID | Where | Items |
+|---|---|---|
+| R1 | Always, top row | Cut, Copy, Paste, Select all |
+| R2 | On a selection | **Copy as**: code block, one line, JSON string |
+| R3 | On a selection | **Change case**: UPPER, lower, Title, camelCase, snake_case, kebab-case |
+| R4 | On a selection or the whole note | **Lines**: sort, reverse, remove duplicates, remove blank lines, trim ends, join |
+| R5 | On a selection or the whole note | **Convert**: format JSON, minify JSON, Base64 encode/decode, URL encode/decode |
+| R6 | On a selection | **Markdown**: bold, italic, code, link, quote, checklist |
+| R7 | On a selection | New note from selection |
+| R8 | On a web link | Open link, Copy link. Only `http`, `https` and `mailto` ever open |
+| R9 | No selection | Insert date and time, Language, Pin, Don't remember this note |
+| R11 | On a misspelled word | Up to five suggestions, Add to dictionary |
+| R12 | On a selection | Search Google for the text, opened in the default browser |
+| R10 | On a tab | Rename, Pin, Duplicate, Copy path, Show in Explorer, Open beside, Compare with current note, Compare with saved file, Close, Close others, Close to the right |
+| R13 | On the page | Compare with clipboard, Compare with saved file |
+
+Convert never replaces text when the input is invalid. It says what is wrong and where.
+
+## Layout
+
+| ID | Feature |
+|---|---|
+| L1 | Two views of the same notes: **Tabs** in the title bar, or **Shelf**, a list down the left side. An icon button and Ctrl+Shift+E switch, and the choice is remembered |
+| L2 | Every tab has the same width. When the row is full all tabs shrink together to a minimum, then the row scrolls |
+| L3 | Actions are icon buttons with a tooltip that names the action and its shortcut |
+| L4 | Opening a tab grows it in, closing shrinks it out and its neighbours slide over. Menus, dialogs and the view switch have short transitions |
+| L6 | A file tab with edits that Ctrl+S hasn't written shows a dot. So does a note for the moment before it is autosaved |
+| L7 | The page is a rounded card on the window's frame. The frame carries the tabs, the shelf and the status bar |
+| L8 | Settings and the shortcut list are dialogs. Find and replace is a floating dialog that lists the matches and leaves the page lit |
+| L9 | Split window: two notes side by side, both editable, with a divider that drags. Ctrl+\\ or "Open beside" on a tab. Kept over a restart |
+| L10 | Every action has a key or can be reached with keys alone. F1 lists the shortcuts |
+| L5 | Motion never delays typing, lasts 200 ms at most, and is off when Windows has animations turned off |
+
+History opens from the clock icon, and a status bar sits below. Reference: `docs/design/mockups.html` (Tabs and Shelf).
+
+## Later, not v1
+
+Global hotkey and tray, Markdown preview, "Edit with tPad" in Explorer, installer, auto-update.
+
+## Never
+
+Plugins, LSP, terminal, git, file tree, sync, AI.
+
+## Scorecard
+
+Both builds are release builds on the same PC, run in turn.
+
+| Measure | Target | To beat |
+|---|---|---|
+| Launch to note text on screen, 20 notes | 100 ms | Notepad window ~230 ms, Notepad++ ~263 ms |
+| Working set, 20 notes | 60 MB | Notepad 146 MB, Notepad++ 67 MB |
+| Idle CPU | 0 % | |
+| Open a 10 MB file | 500 ms | |
+| Typing, key to screen | 16 ms | |
+| Text lost when the process is killed 1 s after typing | none | |
+| Program size | 10 MB | |
+| Features passing | all IDs above | |

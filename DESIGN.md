@@ -1,0 +1,60 @@
+# tPad design
+
+Quiet, dense and quick. The text is the interface, and everything else steps back.
+
+## Layers
+
+Three surfaces, and nothing nests deeper.
+
+| Layer | Theme colour | Carries |
+|---|---|---|
+| Frame | `panel` | Title bar, tabs, shelf, status bar |
+| Page | `bg` | The note. A card with 10-point corners, a 1-point `line` border and a 6-point gap to the window's edge |
+| Raised | `raised` | Menus, dialogs, the active tab, buttons |
+
+In dark themes the page is lighter than the frame, in light themes too. The step must be visible on a cheap screen.
+
+## Colour
+
+All colours are in `shared/themes.json`, 16 per theme. There are no colour literals in `ui.rs`.
+
+- `text` is at least 7:1 on every surface. `muted`, `faint`, `accent` and syntax colours are at least 4.5:1. Tests check it.
+- The accent marks one thing at a time: the caret, the current match, the unsaved dot, a pinned note, the chosen theme.
+- A chosen accent also colours headings and the selection. `Theme::with_accent` shifts it until it is readable.
+- Red and green appear only in a comparison, and never alone: each change also has an edge bar and a column.
+
+## Type
+
+Interface: Segoe UI Variable. Page: the chosen font, Cascadia Mono 14 to start with, line height 1.6.
+
+## Size and shape
+
+| | |
+|---|---|
+| Title bar | 40 |
+| Tab, shelf row | 32 high, 7 corners. Tabs share one width, 124 at least |
+| Icon button | 28, with a 16-point icon drawn at 1.4 |
+| Dialog | 12 corners, 1-point border, 428 wide at most, 12 from the window's edge at least |
+| Shelf | 232 |
+
+## Motion
+
+Under 200 ms, and it never delays a key. Tabs grow in and shrink out. Dialogs and menus slide a few points. All of it is
+off when Windows has animations turned off.
+
+## Dialogs
+
+Settings and shortcuts dim the page. Find and compare don't, because you need to see the text. Esc closes all of them and
+puts the caret back where it was.
+
+## Words
+
+Plain and short, sentence case. Name the action ("Close others"), not the mechanism. An error says what happened and what
+to do. A tooltip gives the action and its shortcut.
+
+## Don't
+
+- Grey out a menu row. Leave it out.
+- Ask before closing a note. It is already saved.
+- Use colour as the only sign of a state.
+- Add a toolbar.

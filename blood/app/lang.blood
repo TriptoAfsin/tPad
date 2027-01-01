@@ -1,0 +1,125 @@
+namespace notepad
+
+// Which language a note is in. The ids match the Rune build, so both read the same notes folder.
+
+const LANG_IDS: [str; 17] = ["text", "markdown", "json", "yaml", "toml", "ini", "env", "xml", "html", "css", "sh", "powershell", "sql", "js", "ts", "python", "rust"]
+const LANG_NAMES: [str; 17] = ["Plain text", "Markdown", "JSON", "YAML", "TOML", "INI", ".env", "XML", "HTML", "CSS", "Shell", "PowerShell", "SQL", "JavaScript", "TypeScript", "Python", "Rust"]
+
+fn lang_name(id: str) -> str {
+    for i in 0..LANG_IDS.len() { if LANG_IDS[i] == id { return LANG_NAMES[i].clone() } }
+    "Plain text"
+}
+fn lang_engine(id: str) -> engine.Language {
+    match id {
+        "markdown" => .Markdown
+        "json" => .Json
+        "yaml" => .Yaml
+        "toml" => .Toml
+        "ini" => .Ini
+        "env" => .Env
+        "xml" | "html" => .Markup
+        "css" => .Css
+        "sh" => .Shell
+        "powershell" => .PowerShell
+        "sql" => .Sql
+        "js" => .JavaScript
+        "ts" => .TypeScript
+        "python" => .Python
+        "rust" => .Rust
+        _ => .Plain
+    }
+}
+fn lang_from_name(path: str) -> Option<str> {
+    let n = std.text.lower(std.path.file_name_in(.Windows, path) ?? path.clone())
+    if n == ".env" || n.starts_with(".env.") || n.ends_with(".env") { return .Some("env") }
+    let parts = n.split(".")
+    let id = match parts[parts.len() - 1] {
+        "md" | "markdown" => "markdown"
+        "json" | "jsonc" | "webmanifest" => "json"
+        "yml" | "yaml" => "yaml"
+        "toml" | "lock" => "toml"
+        "ini" | "cfg" | "conf" | "editorconfig" | "gitconfig" | "properties" => "ini"
+        "xml" | "svg" | "csproj" | "xaml" | "config" => "xml"
+        "html" | "htm" => "html"
+        "css" | "scss" => "css"
+        "sh" | "bash" | "zsh" | "bashrc" => "sh"
+        "ps1" | "psm1" => "powershell"
+        "sql" => "sql"
+        "js" | "mjs" | "cjs" | "jsx" => "js"
+        "ts" | "tsx" => "ts"
+        "py" => "python"
+        "rs" => "rust"
+        "txt" | "log" => "text"
+        _ => ""
+    }
+    if id.is_empty() { .None } else { .Some(id) }
+}
+
+fn is_env_line(l: str) -> bool {
+    let eq = l.find("=") ?? 0
+    if eq < 2 { return false }
+    for i in 0..eq { let b = l.byte(i); if !(std.text.is_ascii_upper(b) || std.text.is_ascii_digit(b) || b == '_') { return false } }
+    true
+}
+fn is_yaml_line(l: str) -> bool {
+    let t = std.text.trim_start(l)
+    if t.starts_with("- ") { return true }
+    let c = t.find(":") ?? 0
+    c > 0 && !t[0..c].contains(" ") && (c + 1 == t.len() || t.byte(c + 1) == ' ')
+}
+fn any_start(l: str, words: [str]) -> bool { for w in words { if l.starts_with(w) { return true } }; false }
+/// A careful guess from pasted text. `.None` unless the text gives itself away.
+fn guess_lang(text: str) -> Option<str> {
+    let s = text[0..std.text.floor_char_boundary(text, std.num.min(text.len(), 8000u64))].clone()
+    let t = std.text.trim_start(s)
+    let ls = Vec.new<str>()
+    for l in s.split("\n") { let e = std.text.trim_end(l); if !e.is_empty() { ls.push(e) } }
+    if ls.is_empty() { return .None }
+    let first = std.text.trim(ls[0])
+    if first.starts_with("#!") { return .Some(if first.contains("python") { "python" } else { "sh" }) }
+    let rest = if t.len() > 1 { std.text.trim_start(t[std.text.floor_char_boundary(t, 1)..t.len()].clone()) } else { "" }
+    if t.starts_with("{") && any_start(rest, ["\"", "}"]) { return .Some("json") }
+    if t.starts_with("[") && any_start(rest, ["{", "\"", "["]) { return .Some("json") }
+    if t.starts_with("<?xml") { return .Some("xml") }
+    let low = std.text.ascii_lower_str(first)
+    if any_start(low, ["<!doctype html", "<html"]) { return .Some("html") }
+    let env = 0u64
+    let env_or_note = 0u64
+    let yaml = 0u64
+    let section = false
+    let pair = false
+    let rust = false
+    let python = false
+    let js = false
+    let md = false
+    for l in ls {
+        let b = std.text.trim_start(l)
+        if is_env_line(l) { env += 1 }
+        if is_env_line(l) || l.starts_with("#") { env_or_note += 1 }
+        if is_yaml_line(l) { yaml += 1 }
+        if l.starts_with("[") && l.ends_with("]") { section = true }
+        if l.contains(" = ") { pair = true }
+        if any_start(b, ["fn ", "pub fn ", "use ", "impl ", "pub struct "]) && (l.ends_with("{") || l.ends_with(";") || l.ends_with("}")) { rust = true }
+        if any_start(b, ["def ", "class "]) && l.ends_with(":") { python = true }
+        if any_start(l, ["const ", "let ", "import ", "export ", "function "]) && (l.ends_with(";") || l.ends_with("{") || l.ends_with(")") || l.ends_with(",") || l.contains(" from ")) { js = true }
+        if any_start(l, ["# ", "## ", "### ", "#### ", "```"]) || b.starts_with("- [") { md = true }
+    }
+    if env > 0 && env_or_note == ls.len() { return .Some("env") }
+    if section && pair { return .Some("toml") }
+    if any_start(low, ["select ", "insert into ", "create table ", "update ", "alter table "]) && (s.contains("*") || s.contains("(") || s.contains(";") || s.contains("=")) { return .Some("sql") }
+    if rust && s.contains("fn ") { return .Some("rust") }
+    if python { return .Some("python") }
+    if js { return .Some("js") }
+    if md { return .Some("markdown") }
+    if ls.len() >= 2 && yaml == ls.len() && s.contains(":") { return .Some("yaml") }
+    .None
+}
+
+test "guesses a language only when the text gives itself away" {
+    assert (guess_lang("{\"a\":1}") ?? "") == "json" && (guess_lang("API_KEY=x\n# c\nB_2=y") ?? "") == "env"
+    assert (guess_lang("# Title\ntext") ?? "") == "markdown" && (guess_lang("a: 1\nb:\n  - c") ?? "") == "yaml"
+    assert (guess_lang("[pkg]\nname = \"x\"") ?? "") == "toml" && (guess_lang("SELECT * FROM t;") ?? "") == "sql"
+    assert (guess_lang("pub fn a() {\n}") ?? "") == "rust" && (guess_lang("def a():\n  pass") ?? "") == "python"
+    assert guess_lang("Call Nadia at 5\nbuy rice").is_none() && guess_lang("Select a good one").is_none() && guess_lang("আ").is_none()
+    assert (lang_from_name("C:\\x\\.env.local") ?? "") == "env" && (lang_from_name("A.YML") ?? "") == "yaml" && lang_from_name("x.bin").is_none()
+}

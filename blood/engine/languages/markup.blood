@@ -1,0 +1,256 @@
+namespace engine
+
+// Formats made of lines and marks rather than statements: Markdown, settings files, HTML and XML, CSS, shells.
+
+fn skip_while(raw: [u8], from: u64, limit: u64, keep: u8 -> bool) -> u64 {
+    let i = from
+    while i < limit && keep(raw[i]) { i += 1u64 }
+    i
+}
+fn is_blank(b: u8) -> bool { b == ' ' || b == '\t' }
+fn is_name(b: u8) -> bool { is_ident_cont(b) || b == '-' || b == '.' }
+
+/// End of a quoted string opened at `at`, or `limit` when it isn't closed.
+fn quoted_end(raw: [u8], at: u64, limit: u64) -> u64 {
+    let quote = raw[at]
+    let i = at + 1u64
+    while i < limit {
+        if raw[i] == '\\' { i += 2u64; continue }
+        if raw[i] == quote { return i + 1u64 }
+        i += 1u64
+    }
+    limit
+}
+
+/// Colour a settings value: quoted text, numbers and the usual constants.
+fn push_value(mut out: Vec<StyleSpan>, line: str, from: u64, limit: u64, hash: bool) {
+    let raw: [u8] = line
+    let i = from
+    while i < limit {
+        let b = raw[i]
+        if hash && b == '#' && (i == 0u64 || is_blank(raw[i - 1u64])) { push_span(mut out, i, limit, .Comment); return }
+        if b == '"' || b == '\'' {
+            let end = quoted_end(raw, i, limit)
+            push_span(mut out, i, end, .String)
+            i = end
+        } else if is_digit(b) && (i == from || !is_name(raw[i - 1u64])) {
+            let end = skip_while(raw, i, limit, { c => is_num_cont(c) || c == '-' || c == ':' })
+            push_span(mut out, i, end, .Number)
+            i = end
+        } else if is_ident_start(b) {
+            let end = skip_while(raw, i, limit, is_name)
+            let word = line[i..std.text.floor_char_boundary(line, end)]
+            if word == "true" || word == "false" || word == "null" || word == "yes" || word == "no" || word == "on" || word == "off" {
+                push_span(mut out, i, end, .Keyword)
+            }
+            i = end
+        } else { i += 1u64 }
+    }
+}
+
+fn lex_config(lang: Language, line: str, limit: u64) -> Vec<StyleSpan> {
+    let out = Vec.new<StyleSpan>()
+    let raw: [u8] = line
+    let i = skip_while(raw, 0u64, limit, is_blank)
+    if i >= limit { return out }
+    if raw[i] == '#' || (raw[i] == ';' && lang is .Ini) { push_span(mut out, i, limit, .Comment); return out }
+    if lang is .Yaml {
+        if line.starts_with("---") { push_span(mut out, 0u64, limit, .Comment); return out }
+        while i < limit && raw[i] == '-' && (i + 1u64 == limit || is_blank(raw[i + 1u64])) {
+            push_span(mut out, i, i + 1u64, .Comment)
+            i = skip_while(raw, i + 1u64, limit, is_blank)
+        }
+        let colon = i
+        while colon < limit && !(raw[colon] == ':' && (colon + 1u64 == limit || is_blank(raw[colon + 1u64]))) {
+            if raw[colon] == '#' && colon > i && is_blank(raw[colon - 1u64]) { colon = limit; break }
+            colon += 1u64
+        }
+        if colon < limit { push_span(mut out, i, colon, .Key); i = colon + 1u64 }
+        push_value(mut out, line, i, limit, true)
+        return out
+    }
+    if raw[i] == '[' { push_span(mut out, i, limit, .Keyword); return out }
+    let eq = skip_while(raw, i, limit, { c => c != '=' })
+    if eq < limit {
+        let end = eq
+        while end > i && is_blank(raw[end - 1u64]) { end -= 1u64 }
+        push_span(mut out, i, end, .Key)
+        if lang is .Env { push_span(mut out, eq + 1u64, limit, .String) }
+        else { push_value(mut out, line, eq + 1u64, limit, true) }
+    } else if lang is .Toml { push_value(mut out, line, i, limit, true) }
+    out
+}
+
+fn lex_markdown(line: str, limit: u64, st: LexState) -> LineLexResult {
+    let out = Vec.new<StyleSpan>()
+    let raw: [u8] = line
+    let i = skip_while(raw, 0u64, limit, is_blank)
+    let fence = i + 3u64 <= limit && (line[i..limit].starts_with("```") || line[i..limit].starts_with("~~~"))
+    if st is .TemplateString {
+        push_span(mut out, 0u64, limit, if fence { .Comment } else { .String })
+        return LineLexResult { spans: out, end_state: if fence { .Normal } else { st } }
+    }
+    if fence { push_span(mut out, 0u64, limit, .Comment); return LineLexResult { spans: out, end_state: .TemplateString } }
+    if i >= limit { return LineLexResult { spans: out, end_state: st } }
+    if raw[i] == '#' {
+        let end = skip_while(raw, i, limit, { c => c == '#' })
+        if end == limit || raw[end] == ' ' { push_span(mut out, i, limit, .Heading); return LineLexResult { spans: out, end_state: st } }
+    }
+    if raw[i] == '>' { push_span(mut out, i, i + 1u64, .Comment); i += 1u64 }
+    else if (raw[i] == '-' || raw[i] == '*' || raw[i] == '+') && i + 1u64 < limit && raw[i + 1u64] == ' ' {
+        push_span(mut out, i, i + 1u64, .Comment)
+        i += 2u64
+        if i + 3u64 <= limit && raw[i] == '[' && raw[i + 2u64] == ']' {
+            push_span(mut out, i, i + 3u64, .Keyword)
+            i += 3u64
+        }
+    } else {
+        let end = skip_while(raw, i, limit, is_digit)
+        if end > i && end + 1u64 < limit && (raw[end] == '.' || raw[end] == ')') && raw[end + 1u64] == ' ' {
+            push_span(mut out, i, end + 1u64, .Comment)
+            i = end + 1u64
+        }
+    }
+    while i < limit {
+        let b = raw[i]
+        if b == '`' {
+            let end = skip_while(raw, i + 1u64, limit, { c => c != '`' })
+            if end < limit { push_span(mut out, i, end + 1u64, .String); i = end + 1u64; continue }
+        } else if b == '*' && i + 1u64 < limit && !is_blank(raw[i + 1u64]) {
+            let n = if raw[i + 1u64] == '*' { 2u64 } else { 1u64 }
+            let end = i + n
+            while end < limit && raw[end] != '*' { end += 1u64 }
+            if end + n <= limit && end > i + n && raw[end + n - 1u64] == '*' { push_span(mut out, i, end + n, .Keyword); i = end + n; continue }
+        } else if b == '[' {
+            let close = skip_while(raw, i, limit, { c => c != ']' })
+            if close + 1u64 < limit && raw[close + 1u64] == '(' {
+                let end = skip_while(raw, close, limit, { c => c != ')' })
+                if end < limit { push_span(mut out, i, end + 1u64, .Key); i = end + 1u64; continue }
+            }
+        } else if b == 'h' && (line[i..limit].starts_with("http://") || line[i..limit].starts_with("https://")) {
+            let end = skip_while(raw, i, limit, { c => c > ' ' && c != ')' && c != '>' })
+            push_span(mut out, i, end, .Key)
+            i = end
+            continue
+        }
+        i += 1u64
+        while i < limit && !std.text.is_char_boundary(line, i) { i += 1u64 }
+    }
+    LineLexResult { spans: out, end_state: st }
+}
+
+fn lex_tags(line: str, limit: u64, in_state: LexState) -> LineLexResult {
+    let out = Vec.new<StyleSpan>()
+    let raw: [u8] = line
+    let st = in_state
+    let i = 0u64
+    while i < limit {
+        if st is .BlockComment { .. } {
+            let end = std.text.find_from(line, "-->", i) ?? limit
+            let stop = std.num.min(end + 3u64, limit)
+            push_span(mut out, i, stop, .Comment)
+            if end < limit { st = .Normal }
+            i = stop
+        } else if st is .TripleQuote { .. } {
+            // Inside a tag: names, then quoted values.
+            let b = raw[i]
+            if b == '>' { push_span(mut out, i, i + 1u64, .Keyword); st = .Normal; i += 1u64 }
+            else if b == '"' || b == '\'' { let end = quoted_end(raw, i, limit); push_span(mut out, i, end, .String); i = end }
+            else if is_ident_start(b) { let end = skip_while(raw, i, limit, { c => is_name(c) || c == ':' }); push_span(mut out, i, end, .Key); i = end }
+            else { i += 1u64 }
+        } else if raw[i] == '<' {
+            if std.text.matches_at(line, i, "<!--") { st = .BlockComment { depth: 1u32 }; continue }
+            let end = skip_while(raw, i + 1u64, limit, { c => is_name(c) || c == '/' || c == '!' || c == '?' || c == ':' })
+            push_span(mut out, i, end, .Keyword)
+            st = .TripleQuote { quote: '<' }
+            i = end
+        } else { i += 1u64 }
+    }
+    LineLexResult { spans: out, end_state: st }
+}
+
+fn lex_css(line: str, limit: u64, in_state: LexState) -> LineLexResult {
+    let out = Vec.new<StyleSpan>()
+    let raw: [u8] = line
+    let st = in_state
+    let i = 0u64
+    while i < limit {
+        if st is .BlockComment { .. } {
+            let end = std.text.find_from(line, "*/", i) ?? limit
+            let stop = std.num.min(end + 2u64, limit)
+            push_span(mut out, i, stop, .Comment)
+            if end < limit { st = .Normal }
+            i = stop
+            continue
+        }
+        let b = raw[i]
+        if std.text.matches_at(line, i, "/*") { st = .BlockComment { depth: 1u32 } }
+        else if b == '"' || b == '\'' { let end = quoted_end(raw, i, limit); push_span(mut out, i, end, .String); i = end }
+        else if b == '@' { let end = skip_while(raw, i + 1u64, limit, is_name); push_span(mut out, i, end, .Keyword); i = end }
+        else if is_digit(b) || (b == '#' && i > 0u64) { let end = skip_while(raw, i + 1u64, limit, { c => is_name(c) || c == '%' }); push_span(mut out, i, end, .Number); i = end }
+        else if is_ident_start(b) || b == '-' {
+            let end = skip_while(raw, i, limit, is_name)
+            let after = skip_while(raw, end, limit, is_blank)
+            if after < limit && raw[after] == ':' { push_span(mut out, i, end, .Key) }
+            i = std.num.max(end, i + 1u64)
+        } else { i += 1u64 }
+    }
+    LineLexResult { spans: out, end_state: st }
+}
+
+fn is_shell_word(lang: Language, word: str) -> bool {
+    match std.text.lower(word) {
+        "if" | "else" | "elseif" | "elif" | "for" | "in" | "while" | "do" | "case" | "function" | "return" | "exit" | "break" | "continue" => true
+        "then" | "fi" | "done" | "esac" | "export" | "local" | "source" | "echo" | "set" | "cd" | "sudo" => lang is .Shell
+        "foreach" | "param" | "try" | "catch" | "finally" | "throw" | "switch" | "begin" | "process" | "end" => lang is .PowerShell
+        _ => false
+    }
+}
+fn lex_shell(lang: Language, line: str, limit: u64) -> Vec<StyleSpan> {
+    let out = Vec.new<StyleSpan>()
+    let raw: [u8] = line
+    let i = 0u64
+    while i < limit {
+        let b = raw[i]
+        if b == '#' && (i == 0u64 || is_blank(raw[i - 1u64])) { push_span(mut out, i, limit, .Comment); break }
+        if b == '"' || b == '\'' { let end = quoted_end(raw, i, limit); push_span(mut out, i, end, .String); i = end }
+        else if b == '$' { let end = skip_while(raw, i + 1u64, limit, { c => is_ident_cont(c) || c == '{' || c == '}' || c == ':' }); push_span(mut out, i, end, .Key); i = end }
+        else if is_digit(b) { let end = skip_while(raw, i, limit, is_num_cont); push_span(mut out, i, end, .Number); i = end }
+        else if is_ident_start(b) || b == '-' {
+            let end = std.num.max(skip_while(raw, i, limit, is_name), i + 1u64)
+            if is_shell_word(lang, line[i..std.text.floor_char_boundary(line, end)]) { push_span(mut out, i, end, .Keyword) }
+            i = end
+        } else { i += 1u64 }
+    }
+    out
+}
+
+fn is_markup(lang: Language) -> bool {
+    lang is .Markdown | .Yaml | .Toml | .Ini | .Env | .Markup | .Css | .Shell | .PowerShell
+}
+fn lex_markup(lang: Language, line: str, limit: u64, st: LexState) -> LineLexResult {
+    match lang {
+        .Markdown => lex_markdown(line, limit, st)
+        .Markup => lex_tags(line, limit, st)
+        .Css => lex_css(line, limit, st)
+        .Shell | .PowerShell => LineLexResult { spans: lex_shell(lang, line, limit), end_state: .Normal }
+        _ => LineLexResult { spans: lex_config(lang, line, limit), end_state: .Normal }
+    }
+}
+
+fn shown(l: Language, s: str) -> str {
+    let t = ""
+    for x in lex_line(l, s, .Normal).spans { t.push(s[x.start_byte..x.end_byte]); t.push("|") }
+    t
+}
+test "marks Markdown, settings files and tags" {
+    assert shown(.Markdown, "## Plan") == "## Plan|"
+    assert shown(.Markdown, "- [x] see `code` and **bold** ১০") == "-|[x]|`code`|**bold**|"
+    assert shown(.Yaml, "name: \"x\" # note") == "name|\"x\"|# note|"
+    assert shown(.Env, "KEY=a b") == "KEY|a b|"
+    assert shown(.Toml, "n = 12") == "n|12|"
+    assert shown(.Markup, "<a href=\"u\">hi</a>") == "<a|href|\"u\"|>|</a>|"
+    assert shown(.Css, "a { color: #fff; }") == "color|#fff|"
+    assert shown(.Shell, "if x; then echo $$HOME") == "if|then|echo|$$HOME|"
+    assert lex_line(.Markdown, "```js", .Normal).end_state is .TemplateString
+}
