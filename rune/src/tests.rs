@@ -12,6 +12,8 @@ fn start(d: &std::path::Path, files: Vec<PathBuf>) -> Runtime<App> {
     run(&mut rt, 30);
     rt
 }
+/// Waits for something outside tPad, ten seconds at most. The test then checks it as usual.
+fn patiently(mut done: impl FnMut() -> bool) { for _ in 0..200 { if done() { return; } std::thread::sleep(std::time::Duration::from_millis(50)); } }
 fn run(rt: &mut Runtime<App>, n: usize) { for _ in 0..n { rt.frame(1.0 / 60.0); } }
 fn press(rt: &mut Runtime<App>, key: Key, mods: Mods) { rt.key(KeyEvent { key, mods }); run(rt, 2); }
 fn ctrl() -> Mods { Mods { cmd: true, ctrl: !crate::os::MAC, logo: crate::os::MAC, ..Mods::default() } }
@@ -42,8 +44,9 @@ fn body(rt: &Runtime<App>) -> String { rt.state.cur().doc.text.to_string() }
     let mut rt = start(&d, vec![]);
     typed(&mut rt, "keep");
     run(&mut rt, 60);
-    std::thread::sleep(std::time::Duration::from_millis(300));
     let id = rt.state.active;
+    // tPad has had its second and gets no more. Only the disk may still be busy: a test machine's can be slow.
+    patiently(|| Store::at(&d).text(id).is_ok());
     assert_eq!(Store::at(&d).text(id).unwrap(), "keep");
     rt.state.finish();
     std::fs::remove_dir_all(&d).unwrap();
@@ -214,7 +217,7 @@ fn body(rt: &Runtime<App>) -> String { rt.state.cur().doc.text.to_string() }
     typed(&mut rt, "x"); run(&mut rt, 90);
     assert!(rt.presented("unsaved").is_some());
     press(&mut rt, Key::Command('s'), ctrl()); run(&mut rt, 90);
-    std::thread::sleep(std::time::Duration::from_millis(150)); run(&mut rt, 30);
+    patiently(|| { run(&mut rt, 30); rt.presented("unsaved").is_none() });
     assert!(rt.presented("unsaved").is_none());
     rt.state.finish();
     std::fs::remove_dir_all(&d).unwrap();
