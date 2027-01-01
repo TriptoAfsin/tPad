@@ -18,6 +18,8 @@ cask "tpad" do
     strategy :github_latest
   end
 
+  depends_on :macos
+
   app "tPad.app"
 
   # Signed on the build machine but not notarised by Apple, so a quarantined
