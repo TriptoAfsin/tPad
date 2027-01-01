@@ -1,0 +1,33 @@
+name: Check
+
+# The tests, on each system tPad runs on.
+on:
+  push:
+    branches: [main]
+    paths: ['rune/**', 'shared/**', 'assets/**', '.github/workflows/check.yml']
+  pull_request:
+
+permissions:
+  contents: read
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: rune
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev fontconfig fonts-dejavu
+      - run: cargo test --locked
+        working-directory: rune

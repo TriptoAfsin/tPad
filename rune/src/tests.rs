@@ -447,3 +447,35 @@ fn page(rt: &Runtime<App>) -> f64 { rt.scroll_offset_f64(&ui::page_key(rt.state.
     assert_eq!(rt.state.set.numbers, on, "the switch turns it once, not twice");
     let _ = std::fs::remove_dir_all(&d);
 }
+
+#[test] fn many_notes_can_be_picked_with_the_arrows() {
+    let d = dir("many");
+    let mut rt = start(&d, vec![]);
+    for i in 0..30 { press(&mut rt, Key::Command('t'), ctrl()); typed(&mut rt, &format!("note {i} word")); }
+    run(&mut rt, 60);
+    rt.click("all-notes"); run(&mut rt, 30);
+    assert!(rt.state.panel == Some(Panel::History) && rt.state.hits.len() >= 30);
+    for _ in 0..3 { press(&mut rt, Key::Down, Mods::default()); }
+    press(&mut rt, Key::Up, Mods::default());
+    let want = rt.state.hits[2].id;
+    press(&mut rt, Key::Enter, Mods::default()); run(&mut rt, 30);
+    assert!(rt.state.panel.is_none() && rt.state.active == want);
+    rt.state.finish();
+    std::fs::remove_dir_all(&d).unwrap();
+}
+/// Not a pass or fail: what keeps the window busy after a tab switch. `cargo test busy -- --ignored --nocapture`
+#[test] #[ignore] fn busy_after_a_tab_switch() {
+    let d = dir("busy");
+    let mut rt = start(&d, vec![]);
+    for _ in 0..30 { press(&mut rt, Key::Command('t'), ctrl()); typed(&mut rt, "some words"); }
+    run(&mut rt, 120);
+    for name in ["tab", "letter"] {
+        if name == "tab" { rt.key(KeyEvent { key: Key::Tab, mods: Mods { ctrl: true, ..Mods::default() } }); } else { rt.key(KeyEvent { key: Key::Text("x".into()), mods: Mods::default() }); }
+        let mut seen: std::collections::BTreeMap<String, usize> = Default::default();
+        let mut n = 1; rt.frame(1.0 / 160.0);
+        while rt.animating() && n < 400 { for r in rt.animating_reasons() { *seen.entry(r.to_string()).or_default() += 1; } rt.frame(1.0 / 160.0); n += 1; }
+        println!("{name}: {n} frames {seen:?}");
+    }
+    rt.state.finish();
+    std::fs::remove_dir_all(&d).unwrap();
+}

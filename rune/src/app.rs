@@ -80,6 +80,8 @@ pub struct App {
     /// Installed fonts, read when the font list is first opened.
     pub fonts: Vec<String>,
     pub font_list: bool,
+    /// The row of the notes list that Enter opens.
+    pub pick: usize,
     pub font_q: TextEdit, pub accent_q: TextEdit, pub set_q: TextEdit, pub types: crate::assoc::State,
     pub counts: Counts, pub unspelled: HashMap<u64, (u64, Vec<Range<usize>>)>,
     /// The comparison on screen: what is on each side. Its lines are in `diff`.
@@ -125,7 +127,7 @@ impl App {
             themes: themes::all(&store.dir.join("themes")).0, over: None,
             store, notes: vec![], closed: vec![], active: ix.active, next: ix.next, set: ix.settings,
             wheel: WheelRun::default(), menu: None, panel: None, goto: None, rename: None, notice: None, find: Find::default(), query: TextEdit::new(""), texts: HashMap::new(), hits: vec![],
-            clear_armed: false, fonts: vec![], font_list: false, font_q: TextEdit::new(""), accent_q: TextEdit::new(""), set_q: TextEdit::new(""), types: crate::assoc::State::Off, counts: Counts::default(), unspelled: HashMap::new(), compare: None, diff: DiffState::default(), column: false, counted: None, dirty: HashSet::new(), since: None, due: 0.0, writer: None,
+            clear_armed: false, pick: 0, fonts: vec![], font_list: false, font_q: TextEdit::new(""), accent_q: TextEdit::new(""), set_q: TextEdit::new(""), types: crate::assoc::State::Off, counts: Counts::default(), unspelled: HashMap::new(), compare: None, diff: DiffState::default(), column: false, counted: None, dirty: HashSet::new(), since: None, due: 0.0, writer: None,
             failed: Default::default(), started: false, open_first, history_changed: ix.move_history, edit: (0, 0, 0.0),
         };
         a.find.q = TextEdit::new("");
@@ -668,7 +670,15 @@ impl App {
         let mut all: Vec<Meta> = vec![];
         for n in self.notes.iter().filter(|n| n.dying.is_none()) { if n.loaded { self.texts.insert(n.meta.id, n.doc.text.to_string()); } all.push(n.meta.clone()); }
         all.extend(self.closed.iter().cloned());
+        self.pick = 0;
         self.hits = store::search(&all, &self.texts, self.query.text.trim());
+    }
+    /// Up and Down in the notes list, while the words typed stay in the search box.
+    pub fn pick_key(&mut self, e: &KeyEvent, tx: &mut Tx) -> bool {
+        if self.hits.is_empty() || e.mods != Default::default() || !matches!(e.key, Key::Up | Key::Down) { return false; }
+        self.pick = if e.key == Key::Up { self.pick.saturating_sub(1) } else { (self.pick + 1).min(self.hits.len().min(200) - 1) };
+        tx.scroll_into_view(format!("hit-{}", self.hits[self.pick].id));
+        true
     }
     pub fn clear_history(&mut self, tx: &mut Tx) {
         if !self.clear_armed { self.clear_armed = true; return; }

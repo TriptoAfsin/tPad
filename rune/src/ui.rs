@@ -86,6 +86,8 @@ fn title_bar(s: &App, cx: &mut Cx<App>, l: &Look) -> El {
     let n = s.live().count().max(1) as f32;
     // Every tab is exactly this wide: they shrink together, then the row scrolls.
     let room = cx.window_width() - edge.leading - edge.trailing - 4.0 * 32.0 - 56.0;
+    let hidden = n * TAB_MIN > room;
+    let room = if hidden { room - 52.0 } else { room };
     let w = (room / n).floor().clamp(TAB_MIN, TAB_MAX);
     let mut bar = row().key("bar").w_full().h(BAR).pl(edge.leading.max(FRAME)).pr(edge.trailing).gap(4.0).center_y().fill(l.panel).window_drag();
     bar = bar.child(if s.set.shelf { l.icon(&ic::TABS, "Show tabs", "Ctrl+Shift+E", false, flip) } else { l.icon(&ic::SHELF, "Show shelf", "Ctrl+Shift+E", false, flip) }.key("view"));
@@ -94,6 +96,11 @@ fn title_bar(s: &App, cx: &mut Cx<App>, l: &Look) -> El {
     } else {
         let strip = s.notes.iter().fold(row().key("tabs").scroll_edge_fade(20.0).scroll_x().scroll_x_wheel(true).shrink().min_w(0.0).center_y().role("tablist").transition(Transition::opacity()), |r, n| r.child(tab(s, n, w, l)));
         bar = bar.child(strip).child(l.icon(&ic::PLUS, "New note", "Ctrl+T", false, |s, tx| { s.new_note("", tx); }).key("new")).child(el().key("drag").grow(1.0).h_full().window_drag());
+    }
+    // Once tabs scroll out of sight: how many there are, and a way to all of them.
+    if hidden && !s.set.shelf {
+        bar = bar.child(row().key("all-notes").hover_group().h(26.0).px(8.0).gap(4.0).center_y().radius(6.0).border(1.0, l.line).hover_fill(l.hover).hover_border(l.faint).press_scale(0.97).role("button").label(format!("All {n} notes")).help(format!("All {n} notes ({})", os::keys("Ctrl+P"))).focusable(true)
+            .on_press(|s: &mut App, tx: &mut Tx| s.toggle_panel(Panel::History, tx)).child(l.note(format!("{n}")).group_color(l.text)).child(rune::icon(&ic::DOWN, 12.0).color(l.muted).group_color(l.text)));
     }
     bar.child(l.icon(&ic::HISTORY, "History", "Ctrl+Shift+F", s.panel == Some(Panel::History), |s, tx| s.toggle_panel(Panel::History, tx)).key("history"))
         .child(l.icon(&ic::SETTINGS, "Themes and settings", "Ctrl+,", s.panel.is_some_and(|p| p != Panel::History), |s, tx| s.toggle_panel(Panel::Settings, tx)).key("settings"))
@@ -117,7 +124,7 @@ fn unsaved(s: &App, n: &Note, l: &Look) -> Option<El> {
     Some(el().key("unsaved").size(7.0, 7.0).radius(4.0).fill(l.accent).role("status").label(what).help(what))
 }
 fn closer(id: u64, l: &Look) -> El {
-    IconButton::new(&ic::CLOSE).variant(IconButtonVariant::GhostMuted).label("Close").side(22.0).on_press(move |s: &mut App, tx: &mut Tx| s.close(id, tx)).build(&l.k).key(format!("x-{id}")).help("Close (Ctrl+W)")
+    IconButton::new(&ic::CLOSE).variant(IconButtonVariant::GhostMuted).label("Close").side(22.0).on_press(move |s: &mut App, tx: &mut Tx| s.close(id, tx)).build(&l.k).key(format!("x-{id}")).help(format!("Close ({})", os::keys("Ctrl+W")))
 }
 fn tab(s: &App, n: &Note, w: f32, l: &Look) -> El {
     let (id, active) = (n.meta.id, n.meta.id == s.active && n.dying.is_none());
@@ -136,8 +143,8 @@ fn tab(s: &App, n: &Note, w: f32, l: &Look) -> El {
 }
 /// A line after this tab, as in a browser. None beside the active tab or the one under the pointer: their own shape separates them.
 pub fn separated(s: &App, id: u64) -> bool {
-    let row: Vec<u64> = s.live().map(|n| n.meta.id).collect();
-    row.iter().position(|x| *x == id).is_some_and(|i| [Some(&id), row.get(i + 1)].into_iter().flatten().all(|x| *x != s.active && Some(*x) != s.over))
+    let mut row = s.live().map(|n| n.meta.id).skip_while(|x| *x != id).take(2).peekable();
+    row.peek().is_some() && row.all(|x| x != s.active && Some(x) != s.over)
 }
 fn shelf(s: &App, l: &Look) -> El {
     let on = s.set.shelf;
@@ -166,7 +173,7 @@ fn shelf(s: &App, l: &Look) -> El {
                 .on_press(move |s: &mut App, tx: &mut Tx| s.reopen(Some(id), tx)).child(l.label(t).color(l.faint).group_color(l.text)));
         }
     }
-    let head = row().w_full().h(40.0).pl(18.0).pr(8.0).center_y().child(l.note("Notes").grow(1.0)).child(l.icon(&ic::PLUS, "New note", "Ctrl+T", false, |s, tx| { s.new_note("", tx); }).key("shelf-new"));
+    let head = row().w_full().h(40.0).pl(18.0).pr(8.0).center_y().child(l.note(match s.live().count() { 1 => "Notes".into(), n => format!("{n} notes") }).grow(1.0)).child(l.icon(&ic::PLUS, "New note", "Ctrl+T", false, |s, tx| { s.new_note("", tx); }).key("shelf-new"));
     row().key("shelf").animated_width(if on { SHELF } else { 0.0 }, QUICK).h_full().clip_x().fill(l.panel).child(col().w(SHELF).h_full().child(head).child(list))
 }
 
@@ -214,7 +221,8 @@ fn editor(s: &App, n: &Note, l: &Look) -> El {
         .without_field_menu().on_secondary_press(move |s: &mut App, p, tx| { s.front(id, tx); s.open_menu((p.x, p.y), MenuKind::Editor) }).build(&k);
     let e = tune(e, s.unspelled.get(&id).map_or(&[], |u| &u.1), s.set.wrap && !s.set.numbers);
     // The page does the scrolling: the kit's editor only does so at a fixed height.
-    let page = col().key(page_key(id)).grow(1.0).w_full().min_h(0.0);
+    // Another note is simply there. Fading it in would redraw the whole page for a third of a second on each Ctrl+Tab.
+    let page = col().key(page_key(id)).transition(Transition::none()).instant_entrances().grow(1.0).w_full().min_h(0.0);
     let page = if s.set.wrap { page.scroll(ScrollSpec::default()) } else { page.scroll_xy() };
     col().key("paper").grow(1.0).w_full().min_h(0.0).py(4.0).px(1.0).child(page.child(e.grow(1.0).w_full()).scroll_bar(&k).grow(1.0).w_full().min_h(0.0))
         .on_wheel(move |s: &mut App, mut e, tx| {
@@ -323,17 +331,17 @@ fn ago(t: u64) -> String {
 fn panel(s: &App, cx: &mut Cx<App>, l: &Look) -> El {
     let (w, h) = (cx.window_width(), cx.window_height());
     let card = col().key("card").w(400f32.min(w - 16.0)).max_h(h - BAR - 56.0).radius(12.0).fill(l.raised).border(1.0, l.line).shadow(8.0, 28.0, Color::BLACK.alpha(0.28)).hit()
-        .transition(Transition::offset(24.0, 0.0));
+        .on_key_preview(|s: &mut App, e, tx| s.pick_key(e, tx)).transition(Transition::offset(24.0, 0.0));
     let card = history(s, card, l);
     el().key("panel").absolute(0.0, BAR).w_full().h(h - BAR).child(el().key("away").absolute(0.0, 0.0).w_full().h_full().on_press(move |s: &mut App, tx: &mut Tx| if s.panel == Some(Panel::History) { s.toggle_panel(Panel::History, tx) })).child(card.pin(None, Some(FLOAT), Some(if w < 448.0 { FRAME } else { FRAME + FLOAT }), None))
 }
 fn history(s: &App, card: El, l: &Look) -> El {
     let mut list = col().key("hits").w_full().px(6.0).pb(6.0).min_h(0.0).shrink().scroll(ScrollSpec::default());
-    for h in s.hits.iter().take(200) {
+    for (i, h) in s.hits.iter().take(200).enumerate() {
         let id = h.id;
         let Some((m, open)) = s.live().find(|n| n.meta.id == id).map(|n| (&n.meta, true)).or_else(|| s.closed.iter().find(|m| m.id == id).map(|m| (m, false))) else { continue };
         let name = m.label();
-        let mut r = col().key(format!("hit-{id}")).w_full().px(10.0).py(7.0).gap(2.0).radius(7.0).hover_fill(l.hover).focusable(true).role("button").label(&name).on_press(move |s: &mut App, tx: &mut Tx| { s.toggle_panel(Panel::History, tx); s.reopen(Some(id), tx) })
+        let mut r = col().key(format!("hit-{id}")).w_full().px(10.0).py(7.0).gap(2.0).radius(7.0).fill(if i == s.pick { l.hover } else { l.raised }).hover_fill(l.hover).focusable(true).role("button").label(&name).on_press(move |s: &mut App, tx: &mut Tx| { s.toggle_panel(Panel::History, tx); s.reopen(Some(id), tx) })
             .child(row().w_full().gap(8.0).child(l.label(name).grow(1.0).min_w(0.0)).child(l.note(if open { "Open".into() } else { ago(m.closed.unwrap_or(m.edited)) })));
         if !h.line.is_empty() {
             let mut line = l.note(&h.line).truncate();
@@ -342,7 +350,7 @@ fn history(s: &App, card: El, l: &Look) -> El {
         }
         list = list.child(r);
     }
-    let card = card.child(row().w_full().padding(10.0).child(field(l, &s.query, "history-q", "Search every note", |s| &mut s.query, |s, tx| if let Some(h) = s.hits.first() { let id = h.id; s.toggle_panel(Panel::History, tx); s.reopen(Some(id), tx) }, |s, _| s.search()).grow(1.0)));
+    let card = card.child(row().w_full().padding(10.0).child(field(l, &s.query, "history-q", "Search every note", |s| &mut s.query, |s, tx| if let Some(h) = s.hits.get(s.pick) { let id = h.id; s.toggle_panel(Panel::History, tx); s.reopen(Some(id), tx) }, |s, _| s.search()).grow(1.0)));
     let card = if s.hits.is_empty() { card.child(l.note(format!("Nothing matches \u{201c}{}\u{201d}", s.query.text)).px(16.0).pb(18.0)) } else { card.child(list) };
     if s.closed.is_empty() { return card; }
     let n = s.closed.len();

@@ -11,28 +11,33 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  build:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: v
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' rune/Cargo.toml | head -1)
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then echo "::error::The tag is $GITHUB_REF_NAME but rune/Cargo.toml says $version"; exit 1; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: version
     runs-on: windows-latest
     timeout-minutes: 60
-    permissions:
-      contents: write
-      id-token: write
-      attestations: write
     defaults:
       run:
         shell: pwsh
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: rune
-      - name: Version
-        id: v
-        run: |
-          $version = (Select-String -Path rune/Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
-          if ($env:GITHUB_EVENT_NAME -eq "push" -and $env:GITHUB_REF_NAME -ne "v$version") { throw "The tag is $env:GITHUB_REF_NAME but rune/Cargo.toml says $version" }
-          "version=$version" >> $env:GITHUB_OUTPUT
       - name: Test
         working-directory: rune
         run: cargo test --locked
@@ -43,7 +48,7 @@ jobs:
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
-          & $iscc "/DAppVersion=${{ steps.v.outputs.version }}" installer\tpad.iss
+          & $iscc "/DAppVersion=$env:VERSION" installer\tpad.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Try the installer
         run: |
@@ -57,18 +62,152 @@ jobs:
           Start-Sleep 3
           if (Test-Path "HKCU:\Software\Classes\tPad.Text") { throw "Uninstalling left the file types behind" }
           if (Test-Path "$app\tpad.exe") { throw "Uninstalling left the program behind" }
-      - name: Portable zip and checksums
+      - name: Portable zip
         run: |
           New-Item -ItemType Directory portable | Out-Null
           Copy-Item rune\target\release\tpad.exe, LICENSE, README.md portable
-          Compress-Archive portable\* "out\tPad_${{ steps.v.outputs.version }}_x64_portable.zip"
-          Get-ChildItem out\* | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Set-Content out\SHA256SUMS.txt
-          Get-Content out\SHA256SUMS.txt
+          Compress-Archive portable\* "out\tPad_$($env:VERSION)_x64_portable.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: out/*
+          if-no-files-found: error
+
+  macos:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, arch: aarch64 }
+          - { os: macos-15-intel, arch: x86_64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      FILE: tPad_${{ needs.version.outputs.version }}_${{ matrix.arch }}.dmg
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: rune
+      - name: Test
+        working-directory: rune
+        run: cargo test --locked
+      - name: Packager
+        run: cargo install --locked --git https://github.com/anomalyco/rune --rev "$(sed -n 's/^rune = .*rev = "\([0-9a-f]*\)".*/\1/p' rune/Cargo.toml)" rune-cli
+      - name: Disk image
+        run: |
+          rune bundle --manifest-path rune/Cargo.toml --format app,dmg --icon rune/icons/tpad.icns --category public.app-category.productivity --out-dir bundle
+          mkdir out && mv bundle/*.dmg "out/$FILE"
+      - name: Try the disk image
+        run: |
+          hdiutil attach "out/$FILE" -nobrowse -mountpoint /tmp/tpad-dmg
+          cp -R /tmp/tpad-dmg/tPad.app /Applications/
+          hdiutil detach /tmp/tpad-dmg
+          codesign --verify --deep --strict --verbose=2 /Applications/tPad.app
+          plutil -lint /Applications/tPad.app/Contents/Info.plist
+          printf 'Hello from a file\nsecond line\n' > /tmp/hello.txt
+          open -a /Applications/tPad.app /tmp/hello.txt
+          sleep 8
+          pgrep -x tpad
+          mkdir -p seen && screencapture -x "seen/macos-${{ matrix.arch }}.png" || true
+          osascript -e 'quit app "tPad"' || pkill -x tpad
+          sleep 2
+          grep -rq 'hello.txt' "$HOME/Library/Application Support/tPad/index.json"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos-${{ matrix.arch }}
+          path: out/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: seen-macos-${{ matrix.arch }}
+          path: seen/*
+
+  linux:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest Ubuntu there is, so the programs also run on newer and other systems.
+        include:
+          - { os: ubuntu-22.04, arch: x86_64 }
+          - { os: ubuntu-22.04-arm, arch: aarch64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      NAME: tPad_${{ needs.version.outputs.version }}_${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: rune
+      - name: Libraries
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev fontconfig fonts-dejavu xvfb imagemagick desktop-file-utils
+      - name: Test
+        working-directory: rune
+        run: cargo test --locked
+      - name: Packager
+        run: cargo install --locked --git https://github.com/anomalyco/rune --rev "$(sed -n 's/^rune = .*rev = "\([0-9a-f]*\)".*/\1/p' rune/Cargo.toml)" rune-cli
+      - name: Packages
+        run: |
+          curl -fsSL -o appimagetool "https://github.com/AppImage/appimagetool/releases/download/1.9.0/appimagetool-${{ matrix.arch }}.AppImage"
+          chmod +x appimagetool
+          APPIMAGE_EXTRACT_AND_RUN=1 rune bundle --manifest-path rune/Cargo.toml --format deb,tar-gz,appimage --icon rune/icons/tpad-256.png --category 'Utility;TextEditor;' --appimagetool "$PWD/appimagetool" --out-dir bundle
+          mkdir out
+          mv bundle/*.deb "out/$NAME.deb" && mv bundle/*.tar.gz "out/$NAME.tar.gz" && mv bundle/*.AppImage "out/$NAME.AppImage"
+      - name: Try the package
+        run: |
+          sudo apt-get install -y "./out/$NAME.deb"
+          desktop-file-validate /usr/share/applications/io.github.triptoafsin.tpad.desktop
+          printf 'Hello from a file\nsecond line\n' > /tmp/hello.txt
+          mkdir -p seen
+          try() { # name, program
+            export TPAD_HOME="/tmp/$1"
+            xvfb-run -a -s "-screen 0 1100x720x24" sh -c '"$0" /tmp/hello.txt & sleep 6; import -window root "seen/$1.png"; kill -0 $! && kill $!' "$2" "linux-${{ matrix.arch }}-$1"
+            grep -q hello.txt "$TPAD_HOME/index.json"
+          }
+          try deb tpad
+          export APPIMAGE_EXTRACT_AND_RUN=1
+          try appimage "./out/$NAME.AppImage"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-${{ matrix.arch }}
+          path: out/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: seen-linux-${{ matrix.arch }}
+          path: seen/*
+
+  publish:
+    needs: [version, windows, macos, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          path: all
+      - name: Checksums
+        run: |
+          mkdir out && mv all/windows/* all/macos-*/* all/linux-*/* out/
+          cd out && sha256sum * > ../SHA256SUMS.txt && mv ../SHA256SUMS.txt . && cat SHA256SUMS.txt
+          test "$(ls | wc -l)" = 11
       - uses: actions/upload-artifact@v7
         with:
           name: tPad
           path: out/*
-          if-no-files-found: error
       - name: Proof that these files were built here
         if: github.event_name == 'push'
         uses: actions/attest-build-provenance@v3
@@ -76,23 +215,16 @@ jobs:
           subject-path: out/*
       - name: Publish
         if: github.event_name == 'push'
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          $version = "${{ steps.v.outputs.version }}"
-          $all = Get-Content CHANGELOG.md -Raw
-          $own = [regex]::Match($all, "(?ms)^## $([regex]::Escape($version))\b[^\n]*\n(.*?)(?=^## |\z)").Groups[1].Value.Trim()
-          if (-not $own) { throw "CHANGELOG.md has nothing about $version" }
-          @"
-          $own
-
-          ## Downloads
-          | File | |
-          |---|---|
-          | ``tPad_${version}_x64_setup.exe`` | Installs to Program Files. Windows asks for your approval once. |
-          | ``tPad_${version}_x64_portable.zip`` | Unzip and run. |
-
-          Windows 10 (1809) or newer. The files aren't signed yet, so Windows may say it doesn't recognise the app: choose **More info**, then **Run anyway**. Check a download with ``gh attestation verify <file> --repo $env:GITHUB_REPOSITORY``.
-          "@ | Set-Content notes.md
-          gh release create "v$version" (Get-ChildItem out\*).FullName --title "tPad $version" --notes-file notes.md --verify-tag
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          awk -v v="$VERSION" '/^## /{on=($2==v);next} on' CHANGELOG.md > notes.md
+          grep -q '[a-z]' notes.md || { echo "::error::CHANGELOG.md has nothing about $VERSION"; exit 1; }
+          sed "s/VERSION/$VERSION/g" packaging/downloads.md >> notes.md
+          gh release create "v$VERSION" out/* --title "tPad $VERSION" --notes-file notes.md --verify-tag
+      # The tap looks for new releases every hour by itself. With a token it does so at once.
+      - name: Tell the Homebrew tap
+        if: github.event_name == 'push'
+        env:
+          TOKEN: ${{ secrets.PACKAGES_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then echo "No PACKAGES_TOKEN: the tap picks this up within the hour"; exit 0; fi
+          GH_TOKEN="$TOKEN" gh workflow run update.yml -R TriptoAfsin/homebrew-tap || echo "::warning::Couldn't start the tap's update. It runs by itself within the hour."

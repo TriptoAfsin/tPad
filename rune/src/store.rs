@@ -114,11 +114,14 @@ impl Store {
     }
     pub fn forget(&self, id: u64) { let _ = fs::remove_file(self.note_path(id)); }
 }
+/// A name for a note: the first line that says something, without the marks around it. Not `{`, and not `#!/bin/bash`.
 pub fn first_line(s: &str) -> String {
-    // A line such as `{` says nothing, so take the first one with a letter or digit, if there is one.
-    let all = || s.lines().map(|l| l.trim().trim_start_matches(['#', '>', '-', '*', ' ']).trim());
+    let all = || s.lines().map(str::trim).filter(|l| !l.starts_with("#!")).map(|l| l.trim_start_matches(['#', '>', '-', '*', ' ']).trim());
     let l = all().find(|l| l.chars().any(char::is_alphanumeric)).or_else(|| all().find(|l| !l.is_empty())).unwrap_or("");
-    l.chars().take(60).collect()
+    // `"items": [` in a JSON file reads as `items`.
+    let l = if l.starts_with('"') { l.replace('"', "") } else { l.to_string() };
+    let short = l.trim_end_matches(['{', '[', ':', ',', ' ']);
+    (if short.is_empty() { l.as_str() } else { short }).chars().take(60).collect()
 }
 /// `KEY=value` lines with the value hidden, for showing `.env` text in lists.
 pub fn mask_env(line: &str) -> String {
@@ -144,10 +147,8 @@ pub fn search(notes: &[Meta], texts: &HashMap<u64, String>, q: &str) -> Vec<Hit>
         let l = crate::textops::line_range(t, r.start);
         let line = t[l.clone()].to_string();
         if env { return Some(Hit { id: m.id, line: mask_env(&line), at: 0, len: 0 }); }
-        // Start a long line near the match, so the match is in view.
-        let skip = line[..r.start - l.start].char_indices().rev().nth(30).map_or(0, |(i, _)| i);
-        let skip = if skip == 0 { line.len() - line.trim_start().len() } else { skip }.min(r.start - l.start);
-        Some(Hit { id: m.id, line: line[skip..].chars().take(200).collect(), at: r.start - l.start - skip, len: r.end.min(l.end) - r.start })
+        let (line, at) = crate::textops::snippet(t, l, r);
+        Some(Hit { id: m.id, line, at: at.start, len: at.len() })
     }).collect()
 }
 
@@ -155,6 +156,9 @@ pub fn search(notes: &[Meta], texts: &HashMap<u64, String>, q: &str) -> Vec<Hit>
 mod tests {
     use super::*;
     fn tmp(n: &str) -> Store { let d = std::env::temp_dir().join(format!("tpad-test-{n}-{}", std::process::id())); let _ = fs::remove_dir_all(&d); Store::at(&d) }
+    #[test] fn names_say_something() {
+        for (text, name) in [("{\n  \"items\": [\n", "items"), ("#!/bin/bash\n# clean up\nrm x", "clean up"), ("## Plan:\n", "Plan"), ("web:\n  port: 80", "web"), ("{\n}", "{"), ("He said \"hi\"", "He said \"hi\"")] { assert_eq!(first_line(text), name); }
+    }
     #[test] fn survives_a_damaged_index() {
         let s = tmp("idx");
         s.save_text(7, "# Keep me\nbody").unwrap();
@@ -190,7 +194,7 @@ mod tests {
     }
     #[test] fn names_notes_without_leaking() {
         let m = Meta { title: "KEY=topsecret".into(), lang: Some("env".into()), ..Meta::default() };
-        assert_eq!((m.label().as_str(), first_line("{\n  \"a\": 1").as_str(), first_line("---\n").as_str()), ("KEY", "\"a\": 1", ""));
+        assert_eq!((m.label().as_str(), first_line("{\n  \"a\": 1").as_str(), first_line("---\n").as_str()), ("KEY", "a: 1", ""));
     }
     #[test] fn finds_closed_notes_and_hides_secrets() {
         let n = vec![Meta { id: 1, closed: Some(1), ..Meta::default() }, Meta { id: 2, lang: Some("env".into()), ..Meta::default() }];
