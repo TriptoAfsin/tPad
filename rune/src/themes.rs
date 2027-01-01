@@ -11,7 +11,7 @@ pub struct Theme {
 }
 impl Theme {
     pub fn dark(&self) -> bool { self.mode == "dark" }
-    fn ok(&self) -> bool {
+    #[cfg(test)] fn ok(&self) -> bool {
         [&self.bg, &self.panel, &self.raised, &self.hover, &self.line, &self.text, &self.muted, &self.faint, &self.accent, &self.on_accent, &self.sel, &self.key, &self.str, &self.num, &self.com, &self.head]
             .iter().all(|c| c.len() == 7 && c.starts_with('#') && c[1..].bytes().all(|b| b.is_ascii_hexdigit()))
             && ["light", "dark"].contains(&self.mode.as_str())
@@ -50,13 +50,57 @@ impl Theme {
     }
 }
 pub fn builtin() -> Vec<Theme> { serde_json::from_str(include_str!("../../shared/themes.json")).expect("shared/themes.json") }
-/// The user's themes. A file that isn't a valid theme is skipped.
-pub fn user(dir: &Path) -> Vec<Theme> {
-    let Ok(rd) = fs::read_dir(dir) else { return vec![] };
-    let mut v: Vec<Theme> = rd.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "json"))
-        .filter_map(|e| serde_json::from_slice(&fs::read(e.path()).ok()?).ok()).filter(Theme::ok).collect();
-    v.sort_by(|a, b| a.name.cmp(&b.name));
-    v
+const COLOURS: [&str; 16] = ["bg", "panel", "raised", "hover", "line", "text", "muted", "faint", "accent", "on_accent", "sel", "key", "str", "num", "com", "head"];
+/// A theme file. It names its colours and takes the rest from `base`, or from Dark or Light.
+pub fn parse(json: &str, file: &str, known: &[Theme]) -> Result<Theme, String> {
+    let v: serde_json::Value = serde_json::from_str(json.trim_start_matches('\u{feff}')).map_err(|e| format!("line {}: {}", e.line(), e.to_string().split(" at line").next().unwrap_or_default()))?;
+    let o = v.as_object().ok_or("it should start with { and end with }")?;
+    let word = |k: &str| match o.get(k) { None => Ok(None), Some(v) => v.as_str().map(|s| Some(s.trim())).ok_or(format!("\"{k}\" needs quotes around its value")) };
+    let mode = word("mode")?;
+    if let Some(m) = mode && !["light", "dark"].contains(&m) { return Err("\"mode\" is \"light\" or \"dark\"".into()); }
+    let base = word("base")?.unwrap_or(if mode == Some("light") { "Light" } else { "Dark" });
+    let mut t = known.iter().find(|t| t.name.eq_ignore_ascii_case(base)).cloned().ok_or(format!("there is no theme called \"{base}\" to start from"))?;
+    t.name = word("name")?.filter(|n| !n.is_empty()).unwrap_or(file).chars().take(40).collect();
+    if let Some(m) = mode { t.mode = m.into(); }
+    for k in o.keys() {
+        if ["name", "mode", "base"].contains(&k.as_str()) { continue; }
+        if !COLOURS.contains(&k.as_str()) { return Err(format!("\"{k}\" isn't a colour tPad uses")); }
+        let c = word(k)?.and_then(hex).ok_or(format!("\"{k}\" needs a colour such as \"#3B82F6\""))?;
+        *t.colour(k) = show(c);
+        if k == "accent" && !o.contains_key("on_accent") { t.on_accent = show(if contrast(c, [0; 3]) >= contrast(c, [255; 3]) { [0; 3] } else { [255; 3] }); }
+    }
+    Ok(t)
+}
+impl Theme {
+    fn colour(&mut self, k: &str) -> &mut String {
+        match k {
+            "bg" => &mut self.bg, "panel" => &mut self.panel, "raised" => &mut self.raised, "hover" => &mut self.hover, "line" => &mut self.line,
+            "text" => &mut self.text, "muted" => &mut self.muted, "faint" => &mut self.faint, "accent" => &mut self.accent, "on_accent" => &mut self.on_accent, "sel" => &mut self.sel,
+            "key" => &mut self.key, "str" => &mut self.str, "num" => &mut self.num, "com" => &mut self.com, _ => &mut self.head,
+        }
+    }
+    /// This theme as a file to edit, with every colour written out.
+    pub fn file(&self, name: &str) -> String {
+        let mut t = self.clone();
+        let rows: Vec<String> = COLOURS.iter().map(|k| format!("  \"{k}\": \"{}\"", t.colour(k))).collect();
+        format!("{{\n  \"name\": {},\n  \"mode\": \"{}\",\n{}\n}}\n", serde_json::Value::from(name), self.mode, rows.join(",\n"))
+    }
+}
+/// Every theme: the built-in ones, then the files in `dir`. A file with the name and mode of a built-in theme replaces it.
+/// Files that can't be used come back with the reason.
+pub fn all(dir: &Path) -> (Vec<Theme>, Vec<(String, String)>) {
+    let (mut v, mut bad) = (builtin(), vec![]);
+    let mut files: Vec<_> = fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("json"))).collect();
+    files.sort();
+    let known = v.clone();
+    for p in files {
+        let name = p.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        match fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|s| parse(&s, &name, &known)) {
+            Ok(t) => match v.iter_mut().find(|x| x.name == t.name && x.mode == t.mode) { Some(x) => *x = t, None => v.push(t) },
+            Err(e) => bad.push((name, e)),
+        }
+    }
+    (v, bad)
 }
 #[cfg(test)]
 mod tests {
@@ -64,7 +108,7 @@ mod tests {
     fn contrast(a: &str, b: &str) -> f64 { super::contrast(hex(a).unwrap(), hex(b).unwrap()) }
     #[test] fn readable() {
         let t = builtin();
-        assert_eq!((t.iter().filter(|t| t.dark()).count(), t.len()), (6, 10));
+        assert_eq!((t.iter().filter(|t| t.dark()).count(), t.len()), (9, 13));
         for t in t {
             assert!(t.ok());
             for s in [&t.bg, &t.panel, &t.raised] {
@@ -84,5 +128,15 @@ mod tests {
             }
         }
         assert_eq!((hex("38f"), hex("#3388FF"), hex("blue"), hex("#12345")), (Some([0x33, 0x88, 0xFF]), Some([0x33, 0x88, 0xFF]), None, None));
+    }
+    #[test] fn theme_files() {
+        let k = builtin();
+        let t = parse(r##"{"base": "grey", "accent": "#f80"}"##, "Mine", &k).unwrap();
+        assert_eq!((t.name.as_str(), t.bg.as_str(), t.accent.as_str(), t.on_accent.as_str()), ("Mine", "#323232", "#FF8800", "#000000"));
+        assert!(!parse(r#"{"mode": "light"}"#, "x", &k).unwrap().dark());
+        for (json, why) in [("{\n\"bg\": }", "line 2"), (r##"{"bgg": "#fff"}"##, "bgg"), (r#"{"bg": "blue"}"#, "bg"), (r#"{"bg": 3}"#, "quotes"), (r#"{"base": "Nope"}"#, "Nope"), ("[]", "{"), (r#"{"mode": "dim"}"#, "mode")] {
+            assert!(parse(json, "x", &k).unwrap_err().contains(why), "{json}");
+        }
+        for t in &k { assert_eq!(format!("{:?}", parse(&t.file(&t.name), "x", &k).unwrap()), format!("{t:?}")); }
     }
 }

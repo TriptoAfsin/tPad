@@ -31,6 +31,7 @@ fn main() {
             }),
             ("goto", |s| s.goto = Some(rune::TextEdit::new("7"))),
             ("unsaved", |s| { s.cur_mut().meta.path = Some("C:/work/release.md".into()); s.cur_mut().meta.dirty = true; s.notes[2].temp = true }),
+            ("theme", |s| { let p = s.themes_dir().join("My theme.json"); let i = s.notes[1].meta.id; s.active = i; s.load_all(); let t = s.themes.iter().find(|t| t.name == "Grey").cloned(); let n = s.cur_mut(); if let Some(t) = t { n.doc = rune::TextEdit::new(t.file("My theme")); } n.meta.path = Some(p); n.meta.name = None; n.meta.lang = Some("json".into()); s.recount(i) }),
             ("numbers", |s| { s.set.numbers = true; let b = s.notes[1].meta.id; s.active = b; s.load_all() }),
             ("empty", |s| { s.notes.truncate(1); s.cur_mut().doc = app::editor(String::new()); s.cur_mut().meta = store::Meta { id: s.active, ..Default::default() }; }),
         ],

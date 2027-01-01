@@ -25,7 +25,7 @@
 Saving writes a new file next to the old one and swaps them, so a crash leaves one whole file. tPad warns before
 overwriting a file that another program changed. Files that aren't valid text are refused, not damaged.
 
-Themes in the `themes` folder are data: 16 colours and a name. A file with anything else is ignored.
+Themes in the `themes` folder are data: colours, a name, a mode and a base. A file with anything else is refused, and settings says why.
 
 ## Dependencies
 

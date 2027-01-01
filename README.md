@@ -21,7 +21,7 @@ every note you ever dumped, open or closed.
 | **Split and compare** | Two notes side by side. Compare notes, a file with its saved copy, or a note with the clipboard |
 | **Right-click** | Change case, sort and clean lines, format JSON, Base64, Markdown, copy as code, search Google |
 | **Code and config** | Colours for JSON, YAML, TOML, INI, .env, XML, Markdown, shell, PowerShell, SQL, JS/TS, Python, Rust, HTML and CSS |
-| **Looks** | Ten themes, any accent colour, any installed font, tabs or a side shelf |
+| **Looks** | Thirteen themes, your own as JSON files, any accent colour, any installed font, tabs or a side shelf |
 | **Languages** | Unicode throughout, including Bangla and emoji. Spell check uses Windows' own dictionaries |
 
 ## Screens
@@ -32,6 +32,31 @@ every note you ever dumped, open or closed.
 | ![Split window](docs/screens/split.png) Split window | ![Comparing two versions](docs/screens/diff.png) Compare |
 | ![Find and replace](docs/screens/find.png) Find and replace, in Latte | ![History search](docs/screens/history.png) Search every note, in Mocha |
 | ![Settings](docs/screens/settings.png) Settings, in Nord | ![Shortcuts](docs/screens/shortcuts.png) Shortcuts (F1) |
+
+## Your own theme
+
+Settings > **New theme (JSON)** writes the theme on screen to a file and opens it in a tab. Change a colour, press Ctrl+S
+and tPad wears it. If something is wrong, it says which line or colour and keeps the theme you had.
+
+![Editing a theme file in Grey](docs/screens/grey.png)
+
+Files live in `%LOCALAPPDATA%\tPad\themes`. List only what you want to change, and the rest comes from `base`:
+
+```json
+{
+  "name": "Grey, but orange",
+  "base": "Grey",
+  "accent": "#FF8A3D"
+}
+```
+
+| Key | Colours |
+|---|---|
+| `name`, `mode`, `base` | The name shown in settings, `"light"` or `"dark"`, and the built-in theme to start from |
+| `bg` `panel` `raised` `hover` `line` | The page, the frame around it, menus and dialogs, the row under the mouse, borders |
+| `text` `muted` `faint` | Text, labels, line numbers |
+| `accent` `on_accent` `sel` | The accent, text on top of it, selected text |
+| `key` `str` `num` `com` `head` | Code: keywords, strings, numbers, comments. Headings |
 
 ## Speed
 
@@ -82,7 +107,7 @@ tPad is being built a second time in [Blood](https://blood-lang.org), to compare
 promise: a new tab is a note, it saves as you type, and closing it never asks. It is 1.1 MB and uses 44 MB of memory, and
 it starts about 16 ms later than the Rust build. Numbers for both are in the scorecard in [SPEC.md](SPEC.md).
 
-It still looks like NotepadBlood, the editor it is based on. History search, the ten themes, accent colours, the shelf,
+It still looks like NotepadBlood, the editor it is based on. History search, the thirteen themes, accent colours, the shelf,
 split, compare, spell check and the full right-click menu aren't there yet. Its notes are in `%LOCALAPPDATA%\tPad Blood`,
 apart from the Rust build's.
 

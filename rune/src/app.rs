@@ -85,7 +85,7 @@ impl App {
     pub fn new(store: Store, open_first: Vec<PathBuf>) -> Self {
         let ix = store.load();
         let mut a = App {
-            themes: themes::builtin().into_iter().chain(themes::user(&store.dir.join("themes"))).collect(),
+            themes: themes::all(&store.dir.join("themes")).0,
             store, notes: vec![], closed: vec![], active: ix.active, next: ix.next, set: ix.settings,
             menu: None, panel: None, goto: None, rename: None, notice: None, find: Find::default(), query: TextEdit::new(""), texts: HashMap::new(), hits: vec![],
             clear_armed: false, fonts: vec![], font_list: false, font_q: TextEdit::new(""), accent_q: TextEdit::new(""), counts: Counts::default(), unspelled: HashMap::new(), compare: None, diff: DiffState::default(), column: false, counted: None, dirty: HashSet::new(), since: None, due: 0.0, writer: None,
@@ -484,6 +484,8 @@ impl App {
             Err(e) => s.say(format!("Couldn't show the Open window: {e}"), Some(tx)),
         });
     }
+    /// A replaced document starts at revision 0 again, so what was worked out for the old one has to go.
+    pub fn recount(&mut self, id: u64) { self.counted = None; self.find.seen = None; self.unspelled.remove(&id); }
     pub fn open_path(&mut self, p: &Path, tx: &mut Tx) {
         let p = std::path::absolute(p).unwrap_or_else(|_| p.into());
         let known = self.live().find(|n| n.meta.path.as_ref() == Some(&p)).map(|n| n.meta.id);
@@ -501,6 +503,7 @@ impl App {
         n.meta.lang = lang::from_name(&name).map(String::from);
         n.meta.disk = files::hash(&b);
         n.meta.path = Some(p);
+        self.recount(id);
         self.mark(Some(id), tx);
     }
     pub fn save(&mut self, save_as: bool, tx: &mut Tx) {
@@ -532,8 +535,10 @@ impl App {
                 n.meta.disk = files::hash(&bytes);
                 n.meta.dirty = false;
                 if n.meta.path.as_ref() != Some(&p) { if let Some(l) = lang::from_name(&name) { n.meta.lang = Some(l.into()); } n.meta.path = Some(p); n.meta.name = None; }
+                let p = n.meta.path.clone();
                 self.mark(Some(id), tx);
                 self.say(format!("Saved {name}"), Some(tx));
+                if let Some(p) = p && p.parent() == Some(self.themes_dir().as_path()) { self.use_theme_file(&p, tx); }
             }
             Err(e) => self.say(format!("Couldn't save {name}: {e}. The file on disk is unchanged"), None),
         }
@@ -574,6 +579,7 @@ impl App {
         self.font_list = false;
         self.panel = if self.panel == Some(p) { None } else { Some(p) };
         match self.panel {
+            Some(Panel::Settings) => if let Some((f, e)) = self.load_themes().into_iter().next() { self.say(format!("{f}.json isn't a theme yet: {e}"), Some(tx)) },
             Some(Panel::History) => {
                 self.show_history();
                 tx.focus_when_shown("history-q", false);
@@ -673,6 +679,41 @@ impl App {
         if self.fonts.is_empty() { self.fonts = crate::fonts::installed(); }
         self.font_q = TextEdit::new("");
         if self.font_list { tx.focus_when_shown("font-q", false); }
+    }
+    pub fn themes_dir(&self) -> PathBuf { std::path::absolute(self.store.dir.join("themes")).unwrap_or_else(|_| self.store.dir.join("themes")) }
+    /// Read the theme files again. Returns the ones that can't be used, and why.
+    fn load_themes(&mut self) -> Vec<(String, String)> {
+        let (t, bad) = themes::all(&self.themes_dir());
+        self.themes = t;
+        bad
+    }
+    pub fn pick_theme(&mut self, name: String, dark: bool, tx: &mut Tx) {
+        if dark { self.set.dark = name } else { self.set.light = name }
+        if self.set.mode != Mode::System { self.set.mode = if dark { Mode::Dark } else { Mode::Light } }
+        self.mark_settings(tx);
+    }
+    /// A theme file was saved: show it straight away, or say what is wrong with it.
+    fn use_theme_file(&mut self, p: &Path, tx: &mut Tx) {
+        let file = p.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        if let Some((_, e)) = self.load_themes().into_iter().find(|b| b.0 == file) { return self.say(format!("Saved, but it isn't a theme yet: {e}"), None); }
+        let Some(t) = std::fs::read_to_string(p).ok().and_then(|s| themes::parse(&s, &file, &themes::builtin()).ok()) else { return };
+        self.say(format!("{} is saved and in use", t.name), Some(tx));
+        self.pick_theme(t.name.clone(), t.dark(), tx);
+    }
+    /// Write the theme on screen to a new file and open it to edit.
+    pub fn new_theme(&mut self, system_dark: bool, windows: [u8; 3], tx: &mut Tx) {
+        let dir = self.themes_dir();
+        let name = (1..).map(|i| if i == 1 { "My theme".to_string() } else { format!("My theme {i}") }).find(|n| !dir.join(format!("{n}.json")).exists() && self.themes.iter().all(|t| &t.name != n)).unwrap_or_default();
+        let p = dir.join(format!("{name}.json"));
+        let text = self.shown(system_dark, windows).file(&name);
+        if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| files::write_atomic(&p, text.as_bytes())) { return self.say(format!("Couldn't make a theme file: {e}"), Some(tx)); }
+        // The accent is part of the file now, so the one from settings mustn't cover it.
+        self.set.accent.clear();
+        self.panel = None;
+        self.open_path(&p, tx);
+        self.use_theme_file(&p, tx);
+        self.say("Change a colour and press Ctrl+S to see it", Some(tx));
+        self.focus_editor(tx);
     }
     pub fn theme(&self, system_dark: bool) -> &Theme {
         let dark = match self.set.mode { Mode::System => system_dark, Mode::Light => false, Mode::Dark => true };

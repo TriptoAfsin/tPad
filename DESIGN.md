@@ -9,10 +9,10 @@ Three surfaces, and nothing nests deeper.
 | Layer | Theme colour | Carries |
 |---|---|---|
 | Frame | `panel` | Title bar, tabs, shelf, status bar |
-| Page | `bg` | The note. A card with 10-point corners, a 1-point `line` border and a 6-point gap to the window's edge |
+| Page | `bg` | The note. A card with 10-point corners, a 1-point `line` border and a 8-point gap to the window's edge |
 | Raised | `raised` | Menus, dialogs, the active tab, buttons |
 
-In dark themes the page is lighter than the frame, in light themes too. The step must be visible on a cheap screen.
+The page is lighter than the frame, in dark themes and light ones. Only tFiles is the other way round, as in the app it is named after. Tabs are 34 high with 7 points of frame under them. The step must be visible on a cheap screen.
 
 ## Colour
 
@@ -32,7 +32,7 @@ Interface: Segoe UI Variable. Page: the chosen font, Cascadia Mono 14 to start w
 | | |
 |---|---|
 | Title bar | 40 |
-| Tab, shelf row | 32 high, 7 corners. Tabs share one width, 124 at least |
+| Tab, shelf row | 34 and 32 high, 7 corners. Tabs share one width, 124 at least |
 | Icon button | 28, with a 16-point icon drawn at 1.4 |
 | Dialog | 12 corners, 1-point border, 428 wide at most, 12 from the window's edge at least |
 | Shelf | 232 |

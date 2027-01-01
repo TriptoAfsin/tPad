@@ -62,9 +62,9 @@ Every item has an ID so each build can be checked against it.
 ### Themes
 | ID | Feature |
 |---|---|
-| T1 | Four light themes: Light, Paper, Latte, Solarized. Six dark themes: Dark, Carbon, Charcoal, Ink, Nord, Mocha |
+| T1 | Four light themes: Light, Paper, Latte, Solarized. Nine dark themes: Dark, Carbon, Charcoal, Grey, Notepad (Windows Notepad), tFiles, Ink, Nord, Mocha |
 | T2 | You pick one light and one dark theme. Mode is System, Light or Dark, and System follows Windows live |
-| T3 | A JSON file dropped in the `themes` folder becomes a theme, listed under light or dark |
+| T3 | A JSON file in the `themes` folder becomes a theme. It lists only the colours it changes. "New theme (JSON)" in settings makes one from the theme on screen, and saving it in tPad applies it at once, or says what is wrong |
 | T4 | Body text is at least 7:1 against the background in every built-in theme, other text at least 4.5:1 |
 | T6 | Accent colour: the theme's own, the one Windows uses, eight presets or any hex code. It is lightened or darkened until it reads at 4.5:1 on the theme |
 | T5 | Settings picks the editor's font from the fonts installed in Windows, shown in their own typeface, and its size from 9 to 32. Zoom works on top of that size |

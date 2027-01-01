@@ -285,3 +285,44 @@ fn body(rt: &Runtime<App>) -> String { rt.state.cur().doc.text.to_string() }
     rt.state.finish();
     std::fs::remove_dir_all(&d).unwrap();
 }
+#[test] fn a_theme_file_applies_when_saved() {
+    let d = dir("theme");
+    let mut rt = start(&d, vec![]);
+    rt.state.set.mode = Mode::Dark;
+    rt.state.set.dark = "Grey".into();
+    press(&mut rt, Key::Command(','), ctrl());
+    assert!(rt.state.panel == Some(Panel::Settings));
+    let _ = rt.update(|s, tx| s.new_theme(false, [0; 3], tx));
+    run(&mut rt, 5);
+    assert_eq!((rt.state.theme(false).name.as_str(), rt.state.theme(false).bg.as_str()), ("My theme", "#323232"));
+    let edit = |rt: &mut Runtime<App>, a: &str, b: &str| {
+        let s = body(rt).replace(a, b);
+        let n = rt.state.cur().doc.text.len();
+        rt.state.cur_mut().doc.set_selection(0, n);
+        rt.state.cur_mut().doc.insert(&s);
+        press(rt, Key::Command('s'), ctrl());
+    };
+    edit(&mut rt, "#323232", "#303030");
+    assert_eq!(rt.state.theme(false).bg, "#303030");
+    edit(&mut rt, "\"#303030\"", "blue");
+    assert!(rt.state.notice.as_ref().unwrap().text.contains("isn't a theme yet"));
+    edit(&mut rt, "blue", "\"#313131\"");
+    assert_eq!(rt.state.theme(false).bg, "#313131");
+    rt.state.finish();
+    let rt = start(&d, vec![]);
+    assert_eq!(rt.state.theme(false).bg, "#313131", "still there after a restart");
+    std::fs::remove_dir_all(&d).unwrap();
+}
+#[test] fn opening_a_file_in_a_blank_tab_counts_its_words() {
+    let d = dir("count");
+    std::fs::create_dir_all(&d).unwrap();
+    let f = d.join("three.txt");
+    std::fs::write(&f, "one two three").unwrap();
+    let mut rt = start(&d.join("home"), vec![]);
+    run(&mut rt, 20);
+    let _ = rt.update(|s, tx| s.open_path(&f, tx));
+    run(&mut rt, 20);
+    assert_eq!((rt.state.notes.len(), rt.state.counts.words), (1, 3));
+    rt.state.finish();
+    std::fs::remove_dir_all(&d).unwrap();
+}
