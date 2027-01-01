@@ -3,7 +3,7 @@ use super::*;
 
 /// A section, its name and picture, and what the search box finds in it.
 const PAGES: [(Panel, &str, &Icon, &[&str]); 6] = [
-    (Panel::Settings, "Appearance", &ic::SUN, &["Mode: System, Light or Dark", "Light theme", "Dark theme", "Accent colour", "New theme (JSON)", "Themes folder", "Tabs or shelf", "Interface size", "Menu bar"]),
+    (Panel::Settings, "Appearance", &ic::SUN, &["Mode: System, Light or Dark", "Light theme", "Dark theme", "Accent colour", "New theme (JSON)", "Themes folder", "Tabs or shelf", "Interface size", "Spacing", "Compact mode", "Menu bar"]),
     (Panel::Editor, "Editor", &ic::CASE, &["Font", "Text size", "Zoom", "Word wrap", "Line numbers", "Check spelling", "Status bar", "File size", "File path", "Scrolling"]),
     (Panel::Notes, "Notes", &ic::NOTE, &["Where notes are saved", "Notes folder", "Clear history", "Reopen closed notes"]),
     (Panel::Types, "File types", &ic::FOLDER, &["Open files with tPad", "Open with", "Default app for text files", "File icons"]),
@@ -83,7 +83,8 @@ fn appearance(s: &App, cx: &mut Cx<App>, l: &Look) -> El {
     let on_dark = match s.set.mode { Mode::System => dark, m => m == Mode::Dark };
     let (first, second) = if on_dark { (night, light) } else { (light, night) };
     col().w_full().gap(26.0)
-        .child(section(l, "Layout", [card(l, &ic::SUN, "Mode", format!("System follows {} between your light and dark theme.", os::NAME), Some(mode)), card(l, &ic::SHELF, "Open notes", "Tabs along the top, or a list down the side.", Some(view)), card(l, &ic::RESIZE, "Interface size", "Makes everything in the window larger or smaller, notes included.", Some(size))]
+        .child(section(l, "Layout", [card(l, &ic::SUN, "Mode", format!("System follows {} between your light and dark theme.", os::NAME), Some(mode)), card(l, &ic::SHELF, "Open notes", "Tabs along the top, or a list down the side.", Some(view)), card(l, &ic::RESIZE, "Interface size", "Makes everything in the window larger or smaller, notes included.", Some(size)),
+            card(l, &ic::LINES, "Spacing", "Compact makes the tabs, lists and bars slimmer, so more of your note fits.", Some(choice(l, "spacing", &[("Normal", !s.set.compact, |s| s.set.compact = false), ("Compact", s.set.compact, |s| s.set.compact = true)])))]
             .into_iter().chain((!os::MAC).then(|| toggle(l, &ic::MENUBAR, "Menu bar", "File, Edit, View and Help in a row above the tabs.", s.set.menu_bar, |s| s.set.menu_bar ^= true)))))
         .child(section(l, "Accent", [accent(s, windows, dark, l)]))
         .child(first).child(second)

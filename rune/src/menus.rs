@@ -34,6 +34,7 @@ const MENUS: &[(&str, &[(&str, &str, Do)])] = &[
         ("Shelf", "Ctrl+Shift+E", |s, tx| { s.set.shelf ^= true; kept(s, tx) }),
         ("Split the window", "Ctrl+\\", |s, tx| s.split(tx)),
         ("Compare notes", "F8", |s, tx| s.compare_key(tx)), LINE,
+        ("Compact", "", |s, tx| { s.set.compact ^= true; kept(s, tx) }),
         ("Word wrap", "Alt+Z", |s, tx| { s.set.wrap ^= true; kept(s, tx) }),
         ("Line numbers", "", |s, tx| { s.set.numbers ^= true; kept(s, tx) }), LINE,
         ("Zoom in", "Ctrl+=", |s, tx| s.zoom(0.1, tx)),
@@ -58,8 +59,8 @@ fn about(s: &mut App, tx: &mut Tx) { show(s, Panel::About, tx) }
 fn settings(s: &mut App, tx: &mut Tx) { show(s, Panel::Settings, tx) }
 
 /// What is ticked, by name.
-fn ticked(s: &App, name: &str) -> Option<bool> { Some(match name { "Shelf" => s.set.shelf, "Word wrap" => s.set.wrap, "Line numbers" => s.set.numbers, _ => return None }) }
-fn state(s: &App) -> [bool; 3] { [s.set.shelf, s.set.wrap, s.set.numbers] }
+fn ticked(s: &App, name: &str) -> Option<bool> { Some(match name { "Shelf" => s.set.shelf, "Compact" => s.set.compact, "Word wrap" => s.set.wrap, "Line numbers" => s.set.numbers, _ => return None }) }
+fn state(s: &App) -> [bool; 4] { [s.set.shelf, s.set.compact, s.set.wrap, s.set.numbers] }
 
 fn items(s: Option<&App>, mac: bool) -> Vec<MenuItem<App>> {
     let mut all = vec![];
@@ -94,7 +95,7 @@ pub fn bar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     Menubar::from_menu_items("menus", &items(Some(s), false), &s.bar, |s: &mut App| &mut s.bar).label("Menu bar").focus_return(format!("ed-{}", s.active)).build(k, layer)
 }
 
-thread_local! { static MAC: RefCell<Option<(AppHandle<App>, Option<[bool; 3]>)>> = const { RefCell::new(None) }; }
+thread_local! { static MAC: RefCell<Option<(AppHandle<App>, Option<[bool; 4]>)>> = const { RefCell::new(None) }; }
 /// Puts the menus at the top of a Mac's screen. About, Hide and Quit, and Undo to Select All, are the system's own.
 pub fn install(app: rune::App<App>) -> rune::App<App> {
     MAC.with(|m| *m.borrow_mut() = Some((app.handle(), None)));

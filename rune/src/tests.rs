@@ -156,6 +156,7 @@ fn body(rt: &Runtime<App>) -> String { rt.state.cur().doc.text.to_string() }
     press(&mut rt, Key::Command(','), ctrl());
     run(&mut rt, 20);
     assert!(rt.state.panel == Some(Panel::Settings));
+    let _ = rt.update(|_, tx| tx.scroll_into_view("theme-Paper")); run(&mut rt, 60);
     rt.click_by_role("radio", "Paper"); run(&mut rt, 2);
     assert_eq!((rt.state.set.light.as_str(), rt.state.set.dark.as_str(), rt.state.set.mode), ("Paper", "tFiles", Mode::System));
     press(&mut rt, Key::Escape, Mods::default());
@@ -532,5 +533,18 @@ fn page(rt: &Runtime<App>) -> f64 { rt.scroll_offset_f64(&ui::page_key(rt.state.
     assert!(!rt.state.bar.is_open());
     press(&mut rt, Key::Text("!".into()), Mods::default());
     assert_eq!(body(&rt), "words!", "typing goes on in the note afterwards");
+    let _ = std::fs::remove_dir_all(&d);
+}
+#[test] fn compact_makes_the_bars_slimmer_and_is_remembered() {
+    let d = dir("compact");
+    let mut rt = start(&d, vec![]);
+    let high = |rt: &Runtime<App>| ["bar", "status"].map(|k| rt.presented(k).unwrap().0[3]);
+    let usual = high(&rt);
+    press(&mut rt, Key::Command(','), ctrl()); run(&mut rt, 20);
+    rt.click_by_role("radio", "Compact"); run(&mut rt, 20);
+    let slim = high(&rt);
+    assert!(slim[0] < usual[0] && slim[1] < usual[1], "{usual:?} to {slim:?}");
+    rt.state.finish();
+    assert!(start(&d, vec![]).state.set.compact);
     let _ = std::fs::remove_dir_all(&d);
 }

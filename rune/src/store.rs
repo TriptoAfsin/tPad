@@ -48,7 +48,8 @@ pub struct Settings { pub mode: Mode, pub light: String, pub dark: String, pub a
     /// The note shown beside the active one, whether it is on the left, and the left pane's share.
     pub beside: Option<u64>, pub beside_left: bool, pub split: f32,
     pub wrap: bool, pub numbers: bool, pub spell: bool, pub speed_up: bool, pub shelf: bool, /// File, Edit and View above the tabs. Macs have theirs at the top of the screen.
-    pub menu_bar: bool, pub status: StatusBar, pub zoom: f32, /// The size of the whole window's contents.
+    pub menu_bar: bool, /// Slimmer tabs, lists and bars.
+    pub compact: bool, pub status: StatusBar, pub zoom: f32, /// The size of the whole window's contents.
     pub ui: f32, pub font: String, pub font_size: f32, pub frame: Option<Frame> }
 /// What the bar at the bottom shows. With nothing picked there is no bar.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -62,7 +63,7 @@ impl StatusBar {
     pub fn any(&self) -> bool { let mut s = self.clone(); Self::PARTS.iter().any(|p| *p.1(&mut s)) }
 }
 impl Default for Settings {
-    fn default() -> Self { Settings { mode: Mode::System, light: "Light".into(), dark: "tFiles".into(), accent: String::new(), beside: None, beside_left: false, split: 0.5, wrap: true, numbers: false, spell: true, speed_up: true, shelf: false, menu_bar: false, status: StatusBar::default(), zoom: 1.0, ui: 1.0, font: crate::os::FONT.into(), font_size: 14.0, frame: None } }
+    fn default() -> Self { Settings { mode: Mode::System, light: "Light".into(), dark: "tFiles".into(), accent: String::new(), beside: None, beside_left: false, split: 0.5, wrap: true, numbers: false, spell: true, speed_up: true, shelf: false, menu_bar: false, compact: false, status: StatusBar::default(), zoom: 1.0, ui: 1.0, font: crate::os::FONT.into(), font_size: 14.0, frame: None } }
 }
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
 #[serde(default)]

@@ -7,14 +7,19 @@ use rune_kit::{ScrollBar, SplitPane, Dialog, DialogMetrics, CodeEditor, IconButt
 #[path = "settings.rs"]
 mod settings;
 pub use settings::visit;
-pub const BAR: f32 = 48.0;
-/// The menu bar's row. It sits above the tabs and has the window's buttons, when it is switched on.
-const MENUS: f32 = 34.0;
+/// The heights and gaps that differ between the usual spacing and the compact one.
+pub struct Sizes { /// The row of tabs.
+    pub bar: f32, /// The menu bar's row. It sits above the tabs and has the window's buttons, when it is switched on.
+    menus: f32, tab: f32, /// The frame showing around the page.
+    frame: f32, status: f32, /// A note in the shelf.
+    row: f32, /// Around the text of a note.
+    page: (f32, f32) }
+pub const USUAL: Sizes = Sizes { bar: 42.0, menus: 32.0, tab: 32.0, frame: 8.0, status: 26.0, row: 34.0, page: (20.0, 14.0) };
+const COMPACT: Sizes = Sizes { bar: 34.0, menus: 28.0, tab: 26.0, frame: 4.0, status: 22.0, row: 28.0, page: (14.0, 8.0) };
+fn sizes(s: &App) -> &'static Sizes { if s.set.compact { &COMPACT } else { &USUAL } }
 fn menus_on(s: &App) -> bool { s.set.menu_bar && !os::MAC }
 /// Where the page starts.
-fn top(s: &App) -> f32 { if menus_on(s) { BAR + MENUS } else { BAR } }
-/// The frame showing around the page.
-const FRAME: f32 = 8.0;
+fn top(s: &App) -> f32 { let z = sizes(s); if menus_on(s) { z.bar + z.menus } else { z.bar } }
 /// How far find and history float inside the page.
 const FLOAT: f32 = 12.0;
 const TAB_MAX: f32 = 184.0;
@@ -63,7 +68,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let l = look(&s.shown(cx.system_dark(), rgb(cx.accent())));
     let size = s.set.ui.clamp(UI_SIZES[0], UI_SIZES[UI_SIZES.len() - 1]);
     cx.zoom(size);
-    cx.titlebar_height(if menus_on(s) { MENUS } else { BAR } * size);
+    cx.titlebar_height(if menus_on(s) { sizes(s).menus } else { sizes(s).bar } * size);
     let mut layer = vec![];
     // The page is a rounded card on the window's frame, which carries the tabs, the shelf and the status bar.
     let mut body = col().key("card-page").grow(1.0).h_full().min_w(0.0).radius(PAGE).fill(l.bg).border(1.0, l.line);
@@ -76,10 +81,10 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         None => editor(s, s.cur(), &l),
     });
     if let Some(n) = &s.notice { body = body.child(notice(n, &l)); }
-    let main = row().grow(1.0).w_full().min_h(0.0).child(shelf(s, &l)).child(row().grow(1.0).h_full().min_w(0.0).pl(if s.set.shelf { 0.0 } else { FRAME }).pr(FRAME).child(body));
+    let main = row().grow(1.0).w_full().min_h(0.0).child(shelf(s, &l)).child(row().grow(1.0).h_full().min_w(0.0).pl(if s.set.shelf { 0.0 } else { sizes(s).frame }).pr(sizes(s).frame).child(body));
     let edge = cx.chrome_insets();
-    let bar = menus_on(s).then(|| row().key("menu-row").w_full().h(MENUS).pl(edge.leading.max(FRAME)).pr(edge.trailing.max(FRAME)).center_y().window_drag().child(crate::menus::bar(s, &l.k, &mut layer)).child(el().key("menu-drag").grow(1.0).h_full().window_drag()));
-    let bottom = if s.set.status.any() { status(s, &l, &mut layer) } else { el().key("status").w_full().h(FRAME) };
+    let bar = menus_on(s).then(|| row().key("menu-row").w_full().h(sizes(s).menus).pl(edge.leading.max(sizes(s).frame)).pr(edge.trailing.max(sizes(s).frame)).center_y().window_drag().child(crate::menus::bar(s, &l.k, &mut layer)).child(el().key("menu-drag").grow(1.0).h_full().window_drag()));
+    let bottom = if s.set.status.any() { status(s, &l, &mut layer) } else { el().key("status").w_full().h(sizes(s).frame) };
     let mut root = col().key("root").hover_motion_within(WARM, COOL).w_full().h_full().fill(l.panel).children(bar).child(title_bar(s, cx, &l)).child(main).child(bottom)
         .on_drop_files(|s: &mut App, p, tx| for p in p { s.open_path(p, tx) });
     // Option+Z types an omega on a Mac, so it has to be caught before the note gets it.
@@ -93,7 +98,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
 // Title bar, tabs and shelf
 fn title_bar(s: &App, cx: &mut Cx<App>, l: &Look) -> El {
     // Under the menu bar the whole row is free: the window's buttons are up there.
-    let (left, right) = if menus_on(s) { (FRAME, FRAME) } else { let e = cx.chrome_insets(); (if e.leading > 0.0 { e.leading + FRAME } else { FRAME }, e.trailing.max(FRAME)) };
+    let (left, right) = if menus_on(s) { (sizes(s).frame, sizes(s).frame) } else { let e = cx.chrome_insets(); (if e.leading > 0.0 { e.leading + sizes(s).frame } else { sizes(s).frame }, e.trailing.max(sizes(s).frame)) };
     cx.caption_color(l.text);
     let n = s.live().count().max(1) as f32;
     // Every tab is exactly this wide: they shrink together, then the row scrolls.
@@ -101,7 +106,7 @@ fn title_bar(s: &App, cx: &mut Cx<App>, l: &Look) -> El {
     let hidden = n * TAB_MIN > room;
     let room = if hidden { room - 52.0 } else { room };
     let w = (room / n).floor().clamp(TAB_MIN, TAB_MAX);
-    let mut bar = row().key("bar").w_full().h(BAR).pl(left).pr(right).gap(4.0).center_y().fill(l.panel).window_drag();
+    let mut bar = row().key("bar").w_full().h(sizes(s).bar).pl(left).pr(right).gap(4.0).center_y().fill(l.panel).window_drag();
     bar = bar.child(if s.set.shelf { l.icon(&ic::TABS, "Show tabs", "Ctrl+Shift+E", false, flip) } else { l.icon(&ic::SHELF, "Show shelf", "Ctrl+Shift+E", false, flip) }.key("view"));
     if s.set.shelf {
         bar = bar.child(row().key("name").grow(1.0).min_w(0.0).h_full().px(8.0).center_y().window_drag().child(l.label(s.cur().title())).transition(Transition::opacity()));
@@ -140,14 +145,14 @@ fn closer(id: u64, l: &Look) -> El {
 }
 fn tab(s: &App, n: &Note, w: f32, l: &Look) -> El {
     let (id, active) = (n.meta.id, n.meta.id == s.active && n.dying.is_none());
-    let mut face = row().w(w - 6.0).h(34.0).pl(12.0).pr(5.0).gap(6.0).center_y().radius(7.0).fill(if active { l.raised } else { l.panel });
+    let mut face = row().w(w - 6.0).h(sizes(s).tab).pl(12.0).pr(5.0).gap(6.0).center_y().radius(7.0).fill(if active { l.raised } else { l.panel });
     if active { face = face.border(1.0, l.line); } else { face = face.group_fill(l.hover); }
     if let Some(m) = marks(n, l) { face = face.child(m); }
     face = face.child(name(s, n, l, active));
     if let Some(d) = unsaved(s, n, l) { face = face.child(d); }
     if !n.meta.pinned { face = face.child(closer(id, l).opacity(if active || s.over == Some(id) { 1.0 } else { 0.55 }).motion(QUICK)); }
     let gone = n.born.is_some() || n.dying.is_some();
-    row().key(format!("tab-{id}")).hover_group().animated_width(if gone { 0.0 } else { w }, QUICK).h(BAR).center_y().clip_x().opacity(if gone { 0.0 } else { 1.0 }).motion(QUICK)
+    row().key(format!("tab-{id}")).hover_group().animated_width(if gone { 0.0 } else { w }, QUICK).h(sizes(s).bar).center_y().clip_x().opacity(if gone { 0.0 } else { 1.0 }).motion(QUICK)
         .role("tab").label(n.title()).focusable(true).on_key(|s: &mut App, e, tx| s.tab_key(e, tx)).on_press(move |s: &mut App, tx: &mut Tx| s.select(id, tx)).on_double_press(move |s: &mut App, tx: &mut Tx| s.rename_start(id, tx))
         .on_middle_press(move |s: &mut App, tx: &mut Tx| s.close(id, tx)).on_secondary_press(move |s: &mut App, p: PointerPress, _| s.open_menu((p.x, p.y), MenuKind::Tab(id)))
         .on_hover_change(move |s: &mut App, on, _| if on { s.over = Some(id) } else if s.over == Some(id) { s.over = None })
@@ -165,13 +170,13 @@ fn shelf(s: &App, l: &Look) -> El {
         for n in &s.notes {
             let (id, active) = (n.meta.id, n.meta.id == s.active && n.dying.is_none());
             let gone = n.born.is_some() || n.dying.is_some();
-            let mut r = row().w_full().h(32.0).pl(10.0).pr(5.0).gap(6.0).center_y().radius(7.0);
+            let mut r = row().w_full().h(sizes(s).row - 2.0).pl(10.0).pr(5.0).gap(6.0).center_y().radius(7.0);
             r = if active { r.fill(l.raised).border(1.0, l.line) } else { r.group_fill(l.hover) };
             if let Some(m) = marks(n, l) { r = r.child(m); }
             r = r.child(name(s, n, l, active));
             if let Some(d) = unsaved(s, n, l) { r = r.child(d); }
             if !n.meta.pinned { r = r.child(closer(id, l).group_opacity(if active { 1.0 } else { 0.55 }, 1.0)); }
-            list = list.child(col().key(format!("row-{id}")).hover_group().w_full().animated_height(if gone { 0.0 } else { 34.0 }, QUICK).clip_y().opacity(if gone { 0.0 } else { 1.0 }).motion(QUICK)
+            list = list.child(col().key(format!("row-{id}")).hover_group().w_full().animated_height(if gone { 0.0 } else { sizes(s).row }, QUICK).clip_y().opacity(if gone { 0.0 } else { 1.0 }).motion(QUICK)
                 .role("tab").label(n.title()).focusable(true).on_key(|s: &mut App, e, tx| s.tab_key(e, tx)).on_press(move |s: &mut App, tx: &mut Tx| s.select(id, tx)).on_double_press(move |s: &mut App, tx: &mut Tx| s.rename_start(id, tx))
                 .on_middle_press(move |s: &mut App, tx: &mut Tx| s.close(id, tx)).on_secondary_press(move |s: &mut App, p: PointerPress, _| s.open_menu((p.x, p.y), MenuKind::Tab(id))).child(r));
         }
@@ -181,11 +186,11 @@ fn shelf(s: &App, l: &Look) -> El {
         for m in old.into_iter().take(30) {
             let id = m.id;
             let t = m.label();
-            list = list.child(row().key(format!("old-{id}")).hover_group().w_full().h(30.0).px(10.0).center_y().radius(7.0).hover_fill(l.hover).role("button").label(format!("Reopen {t}"))
+            list = list.child(row().key(format!("old-{id}")).hover_group().w_full().h(sizes(s).row - 4.0).px(10.0).center_y().radius(7.0).hover_fill(l.hover).role("button").label(format!("Reopen {t}"))
                 .on_press(move |s: &mut App, tx: &mut Tx| s.reopen(Some(id), tx)).child(l.label(t).color(l.faint).group_color(l.text)));
         }
     }
-    let head = row().w_full().h(40.0).pl(18.0).pr(8.0).center_y().child(l.note(match s.live().count() { 1 => "Notes".into(), n => format!("{n} notes") }).grow(1.0)).child(l.icon(&ic::PLUS, "New note", "Ctrl+T", false, |s, tx| { s.new_note("", tx); }).key("shelf-new"));
+    let head = row().w_full().h(sizes(s).row + 6.0).pl(18.0).pr(8.0).center_y().child(l.note(match s.live().count() { 1 => "Notes".into(), n => format!("{n} notes") }).grow(1.0)).child(l.icon(&ic::PLUS, "New note", "Ctrl+T", false, |s, tx| { s.new_note("", tx); }).key("shelf-new"));
     row().key("shelf").animated_width(if on { SHELF } else { 0.0 }, QUICK).h_full().clip_x().fill(l.panel).child(col().w(SHELF).h_full().child(head).child(list))
 }
 
@@ -227,7 +232,7 @@ fn editor(s: &App, n: &Note, l: &Look) -> El {
     let e = CodeEditor::new(&n.doc).key(format!("ed-{}", n.meta.id)).label(n.title()).language_opt(lang::highlighter(n.lang()).map(String::from)).syntax_theme(l.syn)
         .on_edit(move |s: &mut App| s.doc(id)).on_change(move |s: &mut App, tx| { s.front(id, tx); s.changed(tx) }).on_key(move |s: &mut App, e, tx| { s.front(id, tx); s.editor_key(e, tx) })
         .on_input_paste(|s: &mut App, c, _| { s.guess(c.text()); false })
-        .plain().style(style).padding(20.0, 14.0).line_numbers(s.set.numbers).wrap(s.set.wrap).tab_width(4).auto_indent(true).highlight_active_line(s.set.numbers).highlight_matching_brackets(!n.prose())
+        .plain().style(style).padding(sizes(s).page.0, sizes(s).page.1).line_numbers(s.set.numbers).wrap(s.set.wrap).tab_width(4).auto_indent(true).highlight_active_line(s.set.numbers).highlight_matching_brackets(!n.prose())
         .caret_color(l.accent).selection_color(l.sel).spellcheck(s.set.spell && n.prose()).text_highlights(marks).internal_scroll(false)
         .placeholder("Type or paste anything. It's saved as you go.")
         .without_field_menu().on_secondary_press(move |s: &mut App, p, tx| { s.front(id, tx); s.open_menu((p.x, p.y), MenuKind::Editor) }).build(&k);
@@ -270,7 +275,7 @@ fn find_box(s: &App, cx: &mut Cx<App>, l: &Look) -> El {
     let count = if f.q.text.is_empty() { String::new() } else if f.hits.is_empty() { "No matches".into() } else { match at { Some(i) => format!("{} of {}", i + 1, f.hits.len()), None => format!("{} found", f.hits.len()) } };
     let tabs = SegmentedControl::new(&["Find", "Replace"], Some(f.replace as usize)).key("find-mode").label("Find or replace").on_pick(|s: &mut App, i, tx: &mut Tx| { s.find.replace = i == 1; tx.focus("find-q", false) }).build(&l.k);
     let (w, h) = (cx.window_width(), cx.window_height());
-    let mut b = col().key("find").pin(None, Some(top(s) + FLOAT), Some(if w < 448.0 { FRAME } else { FRAME + FLOAT }), None).w(400f32.min(w - 16.0)).max_h(h - top(s) - 56.0).padding(12.0).gap(10.0).radius(12.0).fill(l.raised).border(1.0, l.line).shadow(10.0, 36.0, Color::BLACK.alpha(0.3)).hit()
+    let mut b = col().key("find").pin(None, Some(top(s) + FLOAT), Some(if w < 448.0 { sizes(s).frame } else { sizes(s).frame + FLOAT }), None).w(400f32.min(w - 16.0)).max_h(h - top(s) - 56.0).padding(12.0).gap(10.0).radius(12.0).fill(l.raised).border(1.0, l.line).shadow(10.0, 36.0, Color::BLACK.alpha(0.3)).hit()
         .role("dialog").label("Find and replace").transition(Transition::offset(0.0, -10.0))
         .child(row().w_full().center_y().child(tabs).child(el().grow(1.0)).child(l.icon(&ic::CLOSE, "Close", "Esc", false, |s, tx| s.close_find(tx)).key("f-close")))
         .child(field(l, &f.q, "find-q", "Find in this note", |s| &mut s.find.q, |s, tx| s.find_step(false, tx), |s, _| s.refresh()).w_full());
@@ -313,7 +318,7 @@ fn notice(n: &Notice, l: &Look) -> El {
 }
 fn language(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
     let open = s.menu.as_ref().is_some_and(|m| m.kind == MenuKind::Language);
-    let face = row().key("lang").hover_group().h(22.0).px(6.0).center().radius(5.0).hover_fill(l.hover).role("button").label("Language").focusable(true).child(l.note(lang::label(s.cur().lang())).group_color(l.text));
+    let face = row().key("lang").hover_group().h(sizes(s).status - 4.0).px(6.0).center().radius(5.0).hover_fill(l.hover).role("button").label("Language").focusable(true).child(l.note(lang::label(s.cur().lang())).group_color(l.text));
     let m = Menu::new("lang-menu").trigger(face).open(open).placement(Placement::TopEnd).min_width(180.0).label("Language").on_close_tx(|s: &mut App, tx| { s.menu = None; s.focus_editor(tx) })
         .on_toggle(|s: &mut App| if s.menu.is_some() { s.menu = None } else { s.open_menu((0.0, 0.0), MenuKind::Language) });
     languages(s).into_iter().fold(m, |m, i| m.item(i)).build(&l.k, layer)
@@ -328,7 +333,7 @@ fn status(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
     let count = if a == b { format!("{}, {}", plural(s.counts.words, "word"), plural(s.counts.chars, "character")) }
         else { let t = &d.text[a..b]; format!("{}, {} selected", plural(t::count_words(t), "word"), plural(t.chars().count(), "character")) };
     let on = &s.set.status;
-    let mut r = row().key("status").w_full().h(28.0).px(FRAME + 12.0).gap(16.0).center_y().fill(l.panel);
+    let mut r = row().key("status").w_full().h(sizes(s).status).px(sizes(s).frame + 12.0).gap(16.0).center_y().fill(l.panel);
     if on.position { r = r.child(l.note(format!("Ln {}, Col {column}", line + 1))); }
     if on.counts { r = r.child(l.note(count).truncate().min_w(0.0)); }
     if on.size { r = r.child(l.note(files::size_text(s.counts.bytes))); }
@@ -352,7 +357,7 @@ fn panel(s: &App, cx: &mut Cx<App>, l: &Look) -> El {
     let card = col().key("card").w(400f32.min(w - 16.0)).max_h(h - top(s) - 56.0).radius(12.0).fill(l.raised).border(1.0, l.line).shadow(8.0, 28.0, Color::BLACK.alpha(0.28)).hit()
         .on_key_preview(|s: &mut App, e, tx| s.pick_key(e, tx)).transition(Transition::offset(24.0, 0.0));
     let card = history(s, card, l);
-    el().key("panel").absolute(0.0, top(s)).w_full().h(h - top(s)).child(el().key("away").absolute(0.0, 0.0).w_full().h_full().on_press(move |s: &mut App, tx: &mut Tx| if s.panel == Some(Panel::History) { s.toggle_panel(Panel::History, tx) })).child(card.pin(None, Some(FLOAT), Some(if w < 448.0 { FRAME } else { FRAME + FLOAT }), None))
+    el().key("panel").absolute(0.0, top(s)).w_full().h(h - top(s)).child(el().key("away").absolute(0.0, 0.0).w_full().h_full().on_press(move |s: &mut App, tx: &mut Tx| if s.panel == Some(Panel::History) { s.toggle_panel(Panel::History, tx) })).child(card.pin(None, Some(FLOAT), Some(if w < 448.0 { sizes(s).frame } else { sizes(s).frame + FLOAT }), None))
 }
 fn history(s: &App, card: El, l: &Look) -> El {
     let mut list = col().key("hits").w_full().px(6.0).pb(6.0).min_h(0.0).shrink().scroll(ScrollSpec::default());

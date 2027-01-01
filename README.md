@@ -32,7 +32,7 @@ every note you ever dumped, open or closed.
 | **Split and compare** | Two notes side by side. Compare notes, a file with its saved copy, or a note with the clipboard |
 | **Right-click** | Change case, sort and clean lines, format JSON, Base64, Markdown, copy as code, search Google |
 | **Code and config** | Colours for JSON, YAML, TOML, INI, .env, XML, Markdown, shell, PowerShell, SQL, JS/TS, Python, Rust, HTML and CSS |
-| **Looks** | Thirteen themes, your own as JSON files, any accent colour, any installed font, any interface size from 80% to 200%, a status bar with only the parts you want, a menu bar if you like one, tabs or a side shelf |
+| **Looks** | Thirteen themes, your own as JSON files, any accent colour, any installed font, any interface size from 80% to 200%, compact spacing, a status bar with only the parts you want, a menu bar if you like one, tabs or a side shelf |
 | **Languages** | Unicode throughout, including Bangla and emoji. Spell check uses the dictionaries on your computer |
 
 ## Screens

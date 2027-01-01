@@ -24,6 +24,7 @@ fn main() {
             ("history", |s| { s.show_history(); s.query = rune::TextEdit::new("region"); s.search() }),
             ("settings", |s| s.panel = Some(app::Panel::Settings)),
             ("menu-bar", |s| { s.set.menu_bar = true; s.set.status.path = true; s.active = s.notes[1].meta.id; s.load_all(); s.cur_mut().meta.path = Some("D:/work/api/config.json".into()); s.bar.set_open_menu(Some("menus-menu-View")) }),
+            ("compact", |s| s.set.compact = true), ("compact-shelf", |s| { s.set.compact = true; s.set.shelf = true }),
             ("keys", |s| s.panel = Some(app::Panel::Keys)),
             ("about", |s| s.panel = Some(app::Panel::About)),
             ("settings-editor", |s| s.panel = Some(app::Panel::Editor)), ("settings-types", |s| { s.types = assoc::State::On; s.panel = Some(app::Panel::Types) }), ("settings-notes", |s| s.panel = Some(app::Panel::Notes)),
@@ -43,7 +44,7 @@ fn main() {
     };
     #[cfg(windows)] rune::set_app_icon_resource(1);
     #[cfg(target_os = "linux")] { let _ = rune::set_app_icon(include_bytes!("../../assets/tpad-128.png").to_vec()); }
-    let mut app = rune::App::new(spec).app_id(os::ID).titlebar(Titlebar::new(ui::BAR))
+    let mut app = rune::App::new(spec).app_id(os::ID).titlebar(Titlebar::new(ui::USUAL.bar))
         // Drawn on the processor: as quick as the graphics card here, for a third of the memory.
         .cpu_first(CpuFirst::Only)
         // Starts moving at once on a notch instead of easing in.

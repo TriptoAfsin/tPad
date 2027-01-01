@@ -69,6 +69,7 @@ Every item has an ID so each build can be checked against it.
 | T6 | Accent colour: the theme's own, the one Windows uses, eight presets or any hex code. It is lightened or darkened until it reads at 4.5:1 on the theme |
 | T5 | Settings picks the editor's font from the fonts installed in Windows, shown in their own typeface, and its size from 9 to 32. Zoom works on top of that size |
 | T7 | Interface size makes the whole window larger or smaller, from 80% to 200% |
+| T10 | Spacing is Normal or Compact. Compact makes the tabs, shelf, menu bar, status bar and margins slimmer |
 | T8 | Settings pick what the status bar shows: line and column, words and characters, file size, file path (off at first), language, encoding, zoom. With nothing picked the bar goes |
 | T9 | Menu bar with File, Edit, View and Help. macOS has it at the top of the screen with About, Settings, Hide and Quit. On Windows and Linux it is a setting, off at first |
 

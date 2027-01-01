@@ -1,5 +1,10 @@
 # Changelog
 
+## Next
+
+- The tab bar is slimmer.
+- Compact spacing, in Settings > Appearance: slimmer tabs, lists and bars, so more of a note fits.
+
 ## 0.1.0
 
 The first release.
