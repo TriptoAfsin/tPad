@@ -78,7 +78,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     if let Some(n) = &s.notice { body = body.child(notice(n, &l)); }
     let main = row().grow(1.0).w_full().min_h(0.0).child(shelf(s, &l)).child(row().grow(1.0).h_full().min_w(0.0).pl(if s.set.shelf { 0.0 } else { FRAME }).pr(FRAME).child(body));
     let edge = cx.chrome_insets();
-    let bar = menus_on(s).then(|| row().key("menu-row").w_full().h(MENUS).pl(edge.leading.max(FRAME)).pr(edge.trailing).center_y().window_drag().child(crate::menus::bar(s, &l.k, &mut layer)).child(el().key("menu-drag").grow(1.0).h_full().window_drag()));
+    let bar = menus_on(s).then(|| row().key("menu-row").w_full().h(MENUS).pl(edge.leading.max(FRAME)).pr(edge.trailing.max(FRAME)).center_y().window_drag().child(crate::menus::bar(s, &l.k, &mut layer)).child(el().key("menu-drag").grow(1.0).h_full().window_drag()));
     let bottom = if s.set.status.any() { status(s, &l, &mut layer) } else { el().key("status").w_full().h(FRAME) };
     let mut root = col().key("root").hover_motion_within(WARM, COOL).w_full().h_full().fill(l.panel).children(bar).child(title_bar(s, cx, &l)).child(main).child(bottom)
         .on_drop_files(|s: &mut App, p, tx| for p in p { s.open_path(p, tx) });
@@ -93,7 +93,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
 // Title bar, tabs and shelf
 fn title_bar(s: &App, cx: &mut Cx<App>, l: &Look) -> El {
     // Under the menu bar the whole row is free: the window's buttons are up there.
-    let (left, right) = if menus_on(s) { (FRAME, FRAME) } else { let e = cx.chrome_insets(); (e.leading.max(FRAME), e.trailing) };
+    let (left, right) = if menus_on(s) { (FRAME, FRAME) } else { let e = cx.chrome_insets(); (e.leading.max(FRAME), e.trailing.max(FRAME)) };
     cx.caption_color(l.text);
     let n = s.live().count().max(1) as f32;
     // Every tab is exactly this wide: they shrink together, then the row scrolls.
