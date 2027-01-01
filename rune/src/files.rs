@@ -26,6 +26,15 @@ pub fn encode(s: &str, e: Enc) -> Vec<u8> {
         Enc::Utf16Be => [0xFE, 0xFF].into_iter().chain(s.encode_utf16().flat_map(u16::to_be_bytes)).collect(),
     }
 }
+/// How many bytes `s` takes as a file, without making the file.
+pub fn size(s: &str, e: Enc, crlf: bool) -> usize {
+    let ends = if crlf { s.bytes().filter(|b| *b == b'\n').count() } else { 0 };
+    match e { Enc::Utf8 => s.len() + ends, Enc::Utf8Bom => 3 + s.len() + ends, Enc::Utf16Le | Enc::Utf16Be => 2 + 2 * (s.encode_utf16().count() + ends) }
+}
+/// A size in words, counted in 1024s like file managers on Windows do.
+pub fn size_text(n: usize) -> String {
+    match n { 1 => "1 byte".into(), 0..1024 => format!("{n} bytes"), 1024..1_048_576 => format!("{:.1} KB", n as f64 / 1024.0), _ => format!("{:.1} MB", n as f64 / 1_048_576.0) }
+}
 pub fn to_lf(s: &str) -> String { s.replace("\r\n", "\n") }
 pub fn is_crlf(s: &str) -> bool { let c = s.matches("\r\n").count(); c > 0 && c * 2 >= s.matches('\n').count() }
 /// `new` with the line endings of `old`. Lines before and after the edit keep their own ending,

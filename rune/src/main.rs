@@ -1,6 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 //! tPad: a fast, light notepad for notes, code and quick thoughts.
-mod app; mod assoc; mod files; mod fonts; mod icons; mod lang; mod os; mod store; mod textops; mod themes; mod ui;
+mod app; mod assoc; mod files; mod fonts; mod icons; mod lang; mod menus; mod os; mod store; mod textops; mod themes; mod ui;
 use rune::{AppSpec, CpuFirst, Titlebar, WindowPlacement};
 use store::Frame;
 
@@ -23,6 +23,7 @@ fn main() {
             ("find", |s| { s.find.open = true; s.find.replace = true; s.find.q = rune::TextEdit::new("the"); s.refresh() }),
             ("history", |s| { s.show_history(); s.query = rune::TextEdit::new("region"); s.search() }),
             ("settings", |s| s.panel = Some(app::Panel::Settings)),
+            ("menu-bar", |s| { s.set.menu_bar = true; s.set.status.path = true; s.active = s.notes[1].meta.id; s.load_all(); s.cur_mut().meta.path = Some("D:/work/api/config.json".into()); s.bar.set_open_menu(Some("menus-menu-View")) }),
             ("keys", |s| s.panel = Some(app::Panel::Keys)),
             ("about", |s| s.panel = Some(app::Panel::About)),
             ("settings-editor", |s| s.panel = Some(app::Panel::Editor)), ("settings-types", |s| { s.types = assoc::State::On; s.panel = Some(app::Panel::Types) }), ("settings-notes", |s| s.panel = Some(app::Panel::Notes)),
@@ -61,6 +62,7 @@ fn main() {
     if !headless && let Some(f) = app::saved_frame() {
         app = app.window_placement(WindowPlacement { position: f.at, content_position: f.at, content_size: f.size, scale: f.scale, maximized: f.max, ..WindowPlacement::default() });
     }
+    if os::MAC { app = menus::install(app); }
     app.run();
 }
 

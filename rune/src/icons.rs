@@ -3,6 +3,7 @@ use rune::Icon;
 macro_rules! icons { ($($id:ident $name:literal $d:literal)*) => { $(pub static $id: Icon = Icon { name: concat!("tpad-", $name), view: 16.0,
     body: concat!(r#"<path d=""#, $d, r#"" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#) };)* } }
 icons! {
+    MENUBAR "menubar" "M3.8 2.8H12.2A1.5 1.5 0 0 1 13.7 4.3V11.7A1.5 1.5 0 0 1 12.2 13.2H3.8A1.5 1.5 0 0 1 2.3 11.7V4.3A1.5 1.5 0 0 1 3.8 2.8ZM2.3 6.3H13.7M4.6 4.6H5.8M7.4 4.6H8.6"
     PLUS "plus" "M8 3.5V12.5M3.5 8H12.5"
     MINUS "minus" "M3.5 8H12.5"
     CLOSE "close" "M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5"

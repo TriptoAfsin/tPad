@@ -1,11 +1,12 @@
 //! How tPad looks. Every colour comes from the theme, every size from the constants here.
-use crate::{app::*, icons as ic, lang, os, store::{self, Mode}, textops as t, themes::Theme};
+use crate::{app::*, files, icons as ic, lang, os, store::{self, Mode}, textops as t, themes::Theme};
 use rune::{Color, Cx, El, Family, Icon, PointerPress, ScrollSpec, Spring, TextEdit, TextHighlight, TextStyle, Transition, Tx, col, el, row, text};
 use rune_kit::diff::{DiffMode, DiffView};
 use rune_kit::{ScrollBar, SplitPane, Dialog, DialogMetrics, CodeEditor, IconButton, IconButtonVariant, Kit, Menu, MenuEntry, MenuItem, PaletteSeed, Placement, SegmentedControl, Switch, TextInput, syntax::{Syntax, SyntaxTheme}};
 
 #[path = "settings.rs"]
 mod settings;
+pub use settings::visit;
 pub const BAR: f32 = 48.0;
 /// The frame showing around the page.
 const FRAME: f32 = 8.0;
@@ -71,8 +72,12 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     });
     if let Some(n) = &s.notice { body = body.child(notice(n, &l)); }
     let main = row().grow(1.0).w_full().min_h(0.0).child(shelf(s, &l)).child(row().grow(1.0).h_full().min_w(0.0).pl(if s.set.shelf { 0.0 } else { FRAME }).pr(FRAME).child(body));
-    let mut root = col().key("root").hover_motion_within(WARM, COOL).w_full().h_full().fill(l.panel).child(title_bar(s, cx, &l)).child(main).child(status(s, &l, &mut layer))
+    let bar = (s.set.menu_bar && !os::MAC).then(|| crate::menus::bar(s, &l.k, &mut layer).key("menu-bar"));
+    let bottom = if s.set.status.any() { status(s, &l, &mut layer) } else { el().key("status").w_full().h(FRAME) };
+    let mut root = col().key("root").hover_motion_within(WARM, COOL).w_full().h_full().fill(l.panel).child(title_bar(s, cx, &l)).children(bar.map(|b| row().key("menu-row").w_full().h(30.0).px(FRAME).center_y().child(b))).child(main).child(bottom)
         .on_drop_files(|s: &mut App, p, tx| for p in p { s.open_path(p, tx) });
+    // Option+Z types an omega on a Mac, so it has to be caught before the note gets it.
+    if os::MAC { root = root.on_key_preview(|s: &mut App, e, tx| e.mods.alt && !e.mods.cmd && matches!(&e.key, rune::Key::Text(c) if c.eq_ignore_ascii_case("z") || c == "\u{3a9}") && s.key(e, tx)); }
     match s.panel { Some(Panel::History) => root = root.child(panel(s, cx, &l)), Some(page) => settings::dialog(s, page, cx, &l, &mut layer), None => {} }
     if s.find.open { root = root.child(find_box(s, cx, &l)); }
     if let Some(m) = &s.menu { menu(s, m, &l, &mut layer); }
@@ -315,11 +320,18 @@ fn status(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
     let plural = |n: usize, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
     let count = if a == b { format!("{}, {}", plural(s.counts.words, "word"), plural(s.counts.chars, "character")) }
         else { let t = &d.text[a..b]; format!("{}, {} selected", plural(t::count_words(t), "word"), plural(t.chars().count(), "character")) };
-    let mut r = row().key("status").w_full().h(28.0).px(FRAME + 12.0).gap(16.0).center_y().fill(l.panel)
-        .child(l.note(format!("Ln {}, Col {column}", line + 1))).child(l.note(count).truncate().min_w(0.0)).child(el().grow(1.0))
-        .child(language(s, l, layer));
-    if n.meta.path.is_some() { r = r.child(l.note(n.enc.label())).child(l.note(if n.crlf { "CRLF" } else { "LF" })); }
-    if s.set.zoom != 1.0 { r = r.child(l.note(format!("{:.0}%", s.set.zoom * 100.0))); }
+    let on = &s.set.status;
+    let mut r = row().key("status").w_full().h(28.0).px(FRAME + 12.0).gap(16.0).center_y().fill(l.panel);
+    if on.position { r = r.child(l.note(format!("Ln {}, Col {column}", line + 1))); }
+    if on.counts { r = r.child(l.note(count).truncate().min_w(0.0)); }
+    if on.size { r = r.child(l.note(files::size_text(s.counts.bytes))); }
+    match n.meta.path.as_ref().filter(|_| on.path) {
+        Some(p) => { let (p, all) = (p.clone(), p.display().to_string()); r = r.child(l.note(&all).key("path").truncate_middle().grow(1.0).min_w(0.0).hover_group().group_color(l.text).role("button").label("Copy the file's path").help(format!("{all}\nClick to copy")).on_press(move |s: &mut App, tx: &mut Tx| { tx.copy(p.to_string_lossy()); s.say("Path copied", Some(tx)) })) }
+        None => r = r.child(el().grow(1.0)),
+    }
+    if on.language { r = r.child(language(s, l, layer)); }
+    if on.encoding && n.meta.path.is_some() { r = r.child(l.note(n.enc.label())).child(l.note(if n.crlf { "CRLF" } else { "LF" })); }
+    if on.zoom && s.set.zoom != 1.0 { r = r.child(l.note(format!("{:.0}%", s.set.zoom * 100.0))); }
     r
 }
 

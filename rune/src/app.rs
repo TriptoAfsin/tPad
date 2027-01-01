@@ -26,7 +26,9 @@ impl Note {
     pub fn prose(&self) -> bool { matches!(self.lang(), "text" | "markdown") }
 }
 
-enum Job { Text(u64, String), History(Vec<Meta>), Index(Box<Index>), Forget(u64), Done(mpsc::Sender<()>) }
+/// Texts on their way to the disk, kept until they are there.
+type Flying = std::sync::Arc<std::sync::Mutex<HashMap<u64, std::sync::Arc<str>>>>;
+enum Job { Text(u64, std::sync::Arc<str>), History(Vec<Meta>), Index(Box<Index>), Forget(u64), Done(mpsc::Sender<()>) }
 
 #[derive(Clone, PartialEq)]
 pub enum MenuKind { Editor, Tab(u64), Language }
@@ -40,7 +42,8 @@ pub struct Notice { pub text: String, pub fixes: Vec<(&'static str, Fix)>, pub u
 #[derive(Default)]
 pub struct Find { pub open: bool, pub replace: bool, pub q: TextEdit, pub with: TextEdit, pub case: bool, pub word: bool, pub hits: Vec<Range<usize>>, seen: Option<(u64, u64, String, bool, bool)> }
 #[derive(Default, Clone, Copy)]
-pub struct Counts { pub words: usize, pub chars: usize }
+pub struct Counts { pub words: usize, pub chars: usize, /// The size of the file it would save as.
+    pub bytes: usize }
 
 /// How long the wheel has been turning one way, which is what makes a long scroll speed up.
 #[derive(Default)]
@@ -92,6 +95,9 @@ pub struct App {
     due: f64,
     writer: Option<mpsc::Sender<Job>>,
     failed: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+    flying: Flying,
+    /// The in-window menu bar, and what the Mac's menus last showed.
+    pub bar: rune_kit::MenubarState,
     started: bool,
     open_first: Vec<PathBuf>,
     /// The closed notes differ from `history.json`.
@@ -128,7 +134,7 @@ impl App {
             store, notes: vec![], closed: vec![], active: ix.active, next: ix.next, set: ix.settings,
             wheel: WheelRun::default(), menu: None, panel: None, goto: None, rename: None, notice: None, find: Find::default(), query: TextEdit::new(""), texts: HashMap::new(), hits: vec![],
             clear_armed: false, pick: 0, fonts: vec![], font_list: false, font_q: TextEdit::new(""), accent_q: TextEdit::new(""), set_q: TextEdit::new(""), types: crate::assoc::State::Off, counts: Counts::default(), unspelled: HashMap::new(), compare: None, diff: DiffState::default(), column: false, counted: None, dirty: HashSet::new(), since: None, due: 0.0, writer: None,
-            failed: Default::default(), started: false, open_first, history_changed: ix.move_history, edit: (0, 0, 0.0),
+            failed: Default::default(), flying: Default::default(), bar: Default::default(), started: false, open_first, history_changed: ix.move_history, edit: (0, 0, 0.0),
         };
         a.find.q = TextEdit::new("");
         a.find.with = TextEdit::new("");
@@ -158,7 +164,9 @@ impl App {
     fn load(&mut self, id: u64) {
         let Some(i) = self.ix(id) else { return };
         if self.notes[i].loaded { return; }
-        let text = self.store.text(id);
+        // Its newest text may still be waiting to be written.
+        let waiting = self.flying.lock().unwrap().get(&id).map(|t| t.to_string());
+        let text = waiting.map_or_else(|| self.store.text(id), Ok);
         let n = &mut self.notes[i];
         n.loaded = true;
         match text {
@@ -294,7 +302,7 @@ impl App {
         n.meta.closed = Some(store::now());
         if n.loaded { n.meta.caret = n.doc.range().0; }
         let m = n.meta.clone();
-        if self.dirty.remove(&id) { let s = self.notes[i].doc.text.to_string(); self.job(Job::Text(id, s)); }
+        if self.dirty.remove(&id) { let s = self.notes[i].doc.text.to_string().into(); self.job(Job::Text(id, s)); }
         self.closed.push(m);
         self.history_changed = true;
     }
@@ -386,11 +394,15 @@ impl App {
     /// Edits that the writer hasn't been handed yet.
     pub fn saving(&self, id: u64) -> bool { self.dirty.contains(&id) && self.ix(id).is_some_and(|i| self.notes[i].meta.path.is_none()) }
     pub fn mark_settings(&mut self, tx: &mut Tx) { self.mark(None, tx); }
+    #[cfg(test)] pub fn waiting(&self, id: u64) -> Option<String> { self.flying.lock().unwrap().get(&id).map(|t| t.to_string()) }
+    /// As if the disk hadn't got to this text yet.
+    #[cfg(test)] pub fn wait_for_disk(&self, id: u64, text: &str) { self.flying.lock().unwrap().insert(id, text.into()); }
     fn job(&mut self, j: Job) {
+        match &j { Job::Text(id, s) => { self.flying.lock().unwrap().insert(*id, s.clone()); } Job::Forget(id) => { self.flying.lock().unwrap().remove(id); } _ => {} }
         let tx = self.writer.get_or_insert_with(|| {
             let (tx, rx) = mpsc::channel::<Job>();
             let store = Store { dir: self.store.dir.clone() };
-            let failed = self.failed.clone();
+            let (failed, flying) = (self.failed.clone(), self.flying.clone());
             std::thread::spawn(move || {
                 while let Ok(first) = rx.recv() {
                     // Only the newest version of each thing needs writing.
@@ -405,7 +417,11 @@ impl App {
                         }
                     }
                     let mut err = None;
-                    for (id, s) in texts { match s { Some(s) => if let Err(e) = store.save_text(id, &s) { err = Some(e) }, None => store.forget(id) } }
+                    for (id, s) in texts { match s { Some(s) => match store.save_text(id, &s) {
+                        // A newer text may have set off meanwhile, and that one still has to land.
+                        Ok(()) => { let mut f = flying.lock().unwrap(); if f.get(&id).is_some_and(|t| std::sync::Arc::ptr_eq(t, &s)) { f.remove(&id); } }
+                        Err(e) => err = Some(e),
+                    }, None => store.forget(id) } }
                     // Before the index: a note must be in one of them if tPad stops in between.
                     if let Some(h) = history && let Err(e) = store.save_history(&h) { err = Some(e); }
                     if let Some(i) = index && let Err(e) = store.save_index(&i) { err = Some(e); }
@@ -422,7 +438,7 @@ impl App {
         Index { next: self.next, active: self.active, notes: open.collect(), settings: self.set.clone(), move_history: false }
     }
     pub fn flush(&mut self) {
-        for id in std::mem::take(&mut self.dirty) { if let Some(i) = self.ix(id) { let s = self.notes[i].doc.text.to_string(); self.job(Job::Text(id, s)); } }
+        for id in std::mem::take(&mut self.dirty) { if let Some(i) = self.ix(id) { let s = self.notes[i].doc.text.to_string().into(); self.job(Job::Text(id, s)); } }
         if std::mem::take(&mut self.history_changed) { self.job(Job::History(self.closed.clone())); }
         let ix = Box::new(self.index());
         self.job(Job::Index(ix));
@@ -452,6 +468,7 @@ impl App {
         if self.notice.as_ref().is_some_and(|n| n.until.is_some_and(|u| now >= u)) { self.notice = None; hit = true; }
         let (id, rev) = { let n = self.cur(); (n.meta.id, n.doc.content_revision()) };
         if (self.edit.0, self.edit.1) != (id, rev) { self.edit = (id, rev, now + 0.3); if self.cur().doc.text.len() > BIG { tx.wake_at(self.edit.2); } }
+        crate::menus::sync(self);
         let before = self.counted;
         self.refresh_at(now);
         hit || before != self.counted
@@ -464,7 +481,7 @@ impl App {
         let (id, rev) = (n.meta.id, n.doc.content_revision());
         let busy = n.doc.text.len() > BIG && now < self.edit.2 && self.counted.is_some_and(|c| c.0 == id);
         if self.counted != Some((id, rev)) && !busy {
-            self.counts = Counts { words: t::count_words(&n.doc.text), chars: n.doc.text.chars().count() };
+            self.counts = Counts { words: t::count_words(&n.doc.text), chars: n.doc.text.chars().count(), bytes: files::size(&n.doc.text, n.enc, n.crlf) };
             self.counted = Some((id, rev));
         }
         for id in [Some(self.active), self.set.beside].into_iter().flatten() {
@@ -663,6 +680,7 @@ impl App {
         let ids: Vec<u64> = self.closed.iter().map(|m| m.id).chain(self.notes.iter().filter(|n| !n.loaded).map(|n| n.meta.id)).collect();
         let ids: Vec<u64> = ids.into_iter().filter(|id| !self.texts.contains_key(id)).collect();
         self.texts.extend(self.store.read_all(&ids));
+        for (id, s) in self.flying.lock().unwrap().iter() { self.texts.insert(*id, s.to_string()); }
         self.query = TextEdit::new("");
         self.search();
     }
@@ -688,6 +706,7 @@ impl App {
         self.search();
         self.mark(None, tx);
     }
+    pub fn open_goto(&mut self, tx: &mut Tx) { self.find.open = false; self.goto = Some(TextEdit::new("")); tx.focus_when_shown("goto-q", false) }
     pub fn open_find(&mut self, replace: bool, tx: &mut Tx) {
         let s = self.cur().doc.selected().to_string();
         if !s.is_empty() && !s.contains('\n') { self.find.q = TextEdit::new(s.clone()); }
@@ -927,7 +946,7 @@ impl App {
                 ('p', true) => self.pin(self.active, tx),
                 ('d', true) => { self.duplicate(self.active, tx); }
                 ('e', false) => self.google(tx),
-                ('g', false) => { self.find.open = false; self.goto = Some(TextEdit::new("")); tx.focus("goto-q", false) }
+                ('g', false) => self.open_goto(tx),
                 ('c', true) => self.copy_block(tx),
                 ('j', true) => self.apply(false, t::json_format, tx),
                 ('u', up) if tx.text_focused() => self.apply(false, |x| Ok(if up { x.to_uppercase() } else { x.to_lowercase() }), tx),

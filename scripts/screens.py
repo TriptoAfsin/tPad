@@ -34,6 +34,7 @@ SHOTS = [
     ("accent", None, "960x600", "Dark", "Light", "Carbon", "#EC4899"),
     ("grey", "theme", "960x600", "Dark", "Light", "Grey"),
     ("notepad", None, "960x600", "Dark", "Light", "Notepad"), ("tfiles", "shelf", "960x600", "Dark", "Light", "tFiles"),
+    ("menu-bar", "menu-bar", "960x600", "Dark", "Light", "tFiles"),
     ("numbers", "numbers", "960x600", "Dark", "Light", "Dark"),
     ("unsaved", "unsaved", "960x600", "Dark", "Light", "Charcoal"), ("go-to-line", "goto", "960x600", "Light", "Solarized Light", "Dark"),
     ("empty", "empty", "960x600", "Dark", "Light", "Ink"), ("small", "find", "420x320", "Dark", "Light", "Mocha"),

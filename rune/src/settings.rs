@@ -3,7 +3,7 @@ use super::*;
 
 /// A section, its name and picture, and what the search box finds in it.
 const PAGES: [(Panel, &str, &Icon, &[&str]); 6] = [
-    (Panel::Settings, "Appearance", &ic::SUN, &["Mode: System, Light or Dark", "Light theme", "Dark theme", "Accent colour", "New theme (JSON)", "Themes folder", "Tabs or shelf", "Interface size"]),
+    (Panel::Settings, "Appearance", &ic::SUN, &["Mode: System, Light or Dark", "Light theme", "Dark theme", "Accent colour", "New theme (JSON)", "Themes folder", "Tabs or shelf", "Interface size", "Menu bar", "Status bar", "File size", "File path"]),
     (Panel::Editor, "Editor", &ic::CASE, &["Font", "Text size", "Zoom", "Word wrap", "Line numbers", "Check spelling", "Scrolling"]),
     (Panel::Notes, "Notes", &ic::NOTE, &["Where notes are saved", "Notes folder", "Clear history", "Reopen closed notes"]),
     (Panel::Types, "File types", &ic::FOLDER, &["Open files with tPad", "Open with", "Default app for text files", "File icons"]),
@@ -41,6 +41,16 @@ fn choice(l: &Look, key: &str, all: &[(&'static str, bool, fn(&mut App))]) -> El
             .on_press(move |s: &mut App, tx: &mut Tx| { f(s); s.mark_settings(tx) }).child(l.label(*name).color(if on { l.text } else { l.muted }).group_color(l.text)))
     })
 }
+/// The parts of the status bar, each on or off.
+fn parts(s: &App, l: &Look) -> El {
+    let mut now = s.set.status.clone();
+    store::StatusBar::PARTS.iter().fold(row().key("status-parts").w_full().flex_wrap().gap(8.0), |r, (name, part)| {
+        let (on, part) = (*part(&mut now), *part);
+        r.child(row().key(format!("part-{name}")).hover_group().h(32.0).pl(9.0).pr(12.0).gap(7.0).center_y().radius(8.0).border(1.0, if on { l.accent } else { l.line }).fill(l.panel).hover_fill(l.hover).press_scale(0.97)
+            .role("checkbox").checked(on).label(*name).focusable(true).on_press(move |s: &mut App, tx: &mut Tx| { *part(&mut s.set.status) ^= true; s.mark_settings(tx) })
+            .child(rune::icon(if on { &ic::TICK } else { &ic::PLUS }, 14.0).color(if on { l.accent } else { l.muted })).child(l.label(*name).color(if on { l.text } else { l.muted }).group_color(l.text)))
+    })
+}
 /// A theme as a small window wearing it.
 fn theme_card(l: &Look, th: &Theme, on: bool, dark: bool) -> El {
     let bar = |w: f32, h: f32, colour: &str| el().size(w, h).radius(h / 2.0).fill(c(colour));
@@ -73,9 +83,11 @@ fn appearance(s: &App, cx: &mut Cx<App>, l: &Look) -> El {
     let on_dark = match s.set.mode { Mode::System => dark, m => m == Mode::Dark };
     let (first, second) = if on_dark { (night, light) } else { (light, night) };
     col().w_full().gap(26.0)
-        .child(section(l, "Layout", [card(l, &ic::SUN, "Mode", format!("System follows {} between your light and dark theme.", os::NAME), Some(mode)), card(l, &ic::SHELF, "Open notes", "Tabs along the top, or a list down the side.", Some(view)), card(l, &ic::RESIZE, "Interface size", "Makes everything in the window larger or smaller, notes included.", Some(size))]))
+        .child(section(l, "Layout", [card(l, &ic::SUN, "Mode", format!("System follows {} between your light and dark theme.", os::NAME), Some(mode)), card(l, &ic::SHELF, "Open notes", "Tabs along the top, or a list down the side.", Some(view)), card(l, &ic::RESIZE, "Interface size", "Makes everything in the window larger or smaller, notes included.", Some(size))]
+            .into_iter().chain((!os::MAC).then(|| toggle(l, &ic::MENUBAR, "Menu bar", "File, Edit, View and Help in a row under the tabs.", s.set.menu_bar, |s| s.set.menu_bar ^= true)))))
         .child(section(l, "Accent", [accent(s, windows, dark, l)]))
         .child(first).child(second)
+        .child(section(l, "Status bar", [l.note("What the bar at the bottom shows. Turn everything off and the bar goes too.").wrap(), parts(s, l)]))
         .child(section(l, "Your own themes", [l.note("A theme is a small JSON file. It changes the window as soon as you save it.").wrap(), own]))
 }
 fn editor(s: &App, l: &Look) -> El {
@@ -87,8 +99,9 @@ fn editor(s: &App, l: &Look) -> El {
             toggle(l, &ic::SORT, "Line numbers", "Shown beside each line.", s.set.numbers, |s| s.set.numbers ^= true),
             toggle(l, &ic::SPELL, "Check spelling", if os::WINDOWS { "Uses the languages installed in Windows. Nothing is sent anywhere." } else { "Uses the dictionaries on this computer. Nothing is sent anywhere." }, s.set.spell, |s| s.set.spell ^= true)]))
         .child(section(l, "Scrolling", [
-            toggle(l, &ic::SPEED, "Speed up on long scrolls", "Keep the wheel turning and each notch goes further, up to four times.", s.set.speed_up, |s| s.set.speed_up ^= true),
-            card(l, &ic::MOUSE, "Middle button", "Click it and move the mouse to scroll, or hold it and drag. Any click stops.", None)]))
+            toggle(l, &ic::SPEED, "Speed up on long scrolls", "Keep the wheel turning and each notch goes further, up to four times.", s.set.speed_up, |s| s.set.speed_up ^= true)].into_iter()
+            // Linux pastes with the middle button, and Macs leave it alone.
+            .chain(os::WINDOWS.then(|| card(l, &ic::MOUSE, "Middle button", "Click it and move the mouse to scroll, or hold it and drag. Any click stops.", None)))))
 }
 fn show_folder(s: &mut App, d: &std::path::Path, tx: &mut Tx) { if tx.reveal_path(d).is_err() { s.say("Couldn't open the folder", Some(tx)) } }
 fn notes(s: &App, l: &Look) -> El {
@@ -144,8 +157,9 @@ fn shortcuts(l: &Look) -> El {
             b.child(if i == 0 { r } else { r.border_sides([1.0, 0.0, 0.0, 0.0], l.line) })
         })])))
 }
+/// Opens one of tPad's pages in the browser.
+pub fn visit(s: &mut App, page: &str, tx: &mut Tx) { if tx.open_url(&format!("{HOME}{page}")).is_err() { s.say("Couldn't open your browser", Some(tx)) } }
 fn about(l: &Look) -> El {
-    fn visit(s: &mut App, page: &str, tx: &mut Tx) { if tx.open_url(&format!("{HOME}{page}")).is_err() { s.say("Couldn't open your browser", Some(tx)) } }
     let open = |name: &str, key: &str, page: &'static str| words(l, name, key, move |s, tx| visit(s, page, tx));
     col().w_full().gap(26.0)
         .child(row().w_full().gap(18.0).center_y().child(el().key("mark").size(64.0, 64.0).pixels(mark()))

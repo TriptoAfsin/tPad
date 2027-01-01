@@ -1,6 +1,6 @@
 # Working on tPad
 
-A fast, light notepad for Windows, for notes, code and quick thoughts. `SPEC.md` is the feature list, and every feature has an ID.
+A fast, light notepad for Windows, macOS and Linux, for notes, code and quick thoughts. `SPEC.md` is the feature list, and every feature has an ID.
 Read `DESIGN.md` before touching the interface, `VERIFY.md` before saying something works, and `SECURITY.md` before
 adding anything that reads files, opens links or talks to another program.
 
@@ -8,10 +8,12 @@ adding anything that reads files, opens links or talks to another program.
 
 | Path | What it is |
 |---|---|
-| `rune/` | The Rust build, on the [Rune](https://github.com/anomalyco/rune) UI framework. The complete one |
-| `blood/` | The [Blood](https://blood-lang.org) build, based on NotepadBlood (MIT, see `blood/LICENSE`). Same look, fewer features: see `README.md`. Notes are in `app/notes.blood` and `app/store.blood`, commands in `app/actions.blood`, the window in `native/chrome.h`, `menu.h`, `sheet.h` and `bar.h`. Run `python scripts/skin.py` after changing `shared/themes.json` or `rune/src/icons.rs` |
+| `rune/` | The Rust build, on the [Rune](https://github.com/anomalyco/rune) UI framework. **This is tPad**: all work goes here |
+| `blood/` | Parked until Blood has a stable version, so don't add to it unless asked. Also on the `blood` branch. The [Blood](https://blood-lang.org) build, based on NotepadBlood (MIT, see `blood/LICENSE`). Same look, fewer features: see `README.md`. Notes are in `app/notes.blood` and `app/store.blood`, commands in `app/actions.blood`, the window in `native/chrome.h`, `menu.h`, `sheet.h` and `bar.h`. Run `python scripts/skin.py` after changing `shared/themes.json` or `rune/src/icons.rs` |
 | `shared/themes.json` | The built-in themes, used by both builds |
-| `installer/tpad.iss`, `.github/workflows/release.yml` | The installer, and the workflow that builds and publishes a release |
+| `installer/tpad.iss`, `rune/rune.toml` | The Windows installer, and what goes into the macOS and Linux packages |
+| `packaging/` | The Homebrew cask and the release page's list of downloads |
+| `.github/workflows/` | `check.yml` tests on all three systems. `release.yml` builds, tries and publishes the downloads |
 | `scripts/screens.py` | Draws every screen to `docs/screens` |
 
 Inside `rune/src`:
@@ -21,7 +23,9 @@ Inside `rune/src`:
 | `app.rs` | The state and everything that changes it: notes, saving, find, compare, shortcuts (`key`) |
 | `ui.rs` | The view, a function of the state. Menus and the F1 list (`KEYS`) are here |
 | `settings.rs` | The settings dialog and its sections. A new setting also goes in `PAGES`, so the search box finds it |
-| `assoc.rs` | File types in Explorer. Its `KINDS` match the icons in `build.rs` and `scripts/icon.py` by order |
+| `os.rs` | Everything that differs between Windows, macOS and Linux. Ask it instead of writing `cfg!` elsewhere |
+| `menus.rs` | The menu bar, one list for the Mac's own and the one in the window |
+| `assoc.rs`, `assoc_windows.rs` | Kinds of file, and adding them to Explorer. Its `KINDS` match the icons in `build.rs` and `scripts/icon.py` by order |
 | `store.rs` | Notes on disk, history search, settings |
 | `files.rs` | Encodings, line endings, atomic writes |
 | `textops.rs` | Pure text functions. No state, all unit tested |
@@ -38,5 +42,7 @@ Inside `rune/src`:
 5. A new menu row needs an icon in `for_menu`. A test fails without one.
 6. A new shortcut goes in `App::key` **and** in `KEYS`, and in its menu row if it has one.
 7. Rune is pinned to one commit in `Cargo.toml`. It is pre-release, so move the pin on purpose and rerun everything.
-8. Notes live in `%LOCALAPPDATA%\tPad`. When testing, set `TPAD_HOME` to a scratch folder so real notes aren't touched.
-9. Don't add plugins, accounts, AI, sync or a file tree. See "Never" in `SPEC.md`.
+8. Notes live in the folder `os::data_dir` gives. When testing, set `TPAD_HOME` to a scratch folder so real notes aren't touched.
+9. Write shortcuts the Windows way (`Ctrl+T`) and show them through `os::keys`. Say `os::NAME`, not "Windows", in text people read.
+10. Keep Rune's `native-file-dialog` switched on in `Cargo.toml`. Without it Open and Save as fail, and a second launch opens a second tPad on the same notes.
+11. Don't add plugins, accounts, AI, sync or a file tree. See "Never" in `SPEC.md`.

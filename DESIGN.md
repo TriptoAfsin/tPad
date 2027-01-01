@@ -48,7 +48,8 @@ rings and flat colours for 32 and below. Change the SVGs, then run `python scrip
 Under 200 ms, and it never delays a key. Hover fades in over about 0.12 s and out over 0.2 s: the fill, the border and the ink together. Rust sets the
 timing once, on the root in `ui.rs`; Blood uses `fade_step` in `look.h`. Only things you can click react. Menu rows light at once, because you move
 through them quickly. Tabs grow in and shrink out. Dialogs and menus slide a few points. All of it is
-off when Windows has animations turned off.
+off when the system has animations turned off. Switching notes has no fade at all: it happens hundreds of times a day, and fading a
+whole page redraws all of it.
 
 ## Dialogs
 

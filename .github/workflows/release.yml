@@ -111,6 +111,7 @@ jobs:
           open -a /Applications/tPad.app /tmp/hello.txt
           sleep 8
           pgrep -x tpad
+          osascript -e 'tell application "System Events" to tell process "tpad" to get {name of menu bar items of menu bar 1, name of menu items of menu 1 of menu bar item 2 of menu bar 1, name of menu items of menu 1 of menu bar item 3 of menu bar 1}' || echo 'The runner may not read menus'
           mkdir -p seen && screencapture -x "seen/macos-${{ matrix.arch }}.png" || true
           osascript -e 'quit app "tPad"' || pkill -x tpad
           sleep 2

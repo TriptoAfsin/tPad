@@ -427,7 +427,8 @@ fn page(rt: &Runtime<App>) -> f64 { rt.scroll_offset_f64(&ui::page_key(rt.state.
     // Going to a line shows it.
     press(&mut rt, Key::Command('g'), ctrl()); run(&mut rt, 20); typed(&mut rt, "300\n"); run(&mut rt, 60);
     assert!(page(&rt) > 3000.0, "line 300 is shown, at {}", page(&rt));
-    // The middle button: click, move down, and it scrolls until the next click.
+    // The middle button: click, move down, and it scrolls until the next click. Linux pastes with it, and Macs leave it alone.
+    if !crate::os::WINDOWS { return; }
     let from = page(&rt);
     rt.pointer_move(400.0, 200.0);
     rt.button_down(400.0, 200.0, rune::PointerButton::Middle); rt.button_up(400.0, 200.0, rune::PointerButton::Middle);
@@ -478,4 +479,57 @@ fn page(rt: &Runtime<App>) -> f64 { rt.scroll_offset_f64(&ui::page_key(rt.state.
     }
     rt.state.finish();
     std::fs::remove_dir_all(&d).unwrap();
+}
+/// A slow disk: the newest text hasn't landed yet when the note is opened or searched again.
+#[test] fn a_note_reopens_with_its_newest_text_before_the_disk_has_it() {
+    let d = dir("slow");
+    let mut rt = start(&d, vec![]);
+    typed(&mut rt, "old words");
+    let id = rt.state.active;
+    press(&mut rt, Key::Command('w'), ctrl()); run(&mut rt, 20);
+    rt.state.finish();
+    assert!(rt.state.waiting(id).is_none(), "written, so nothing waits");
+    rt.state.wait_for_disk(id, "newest words");
+    press(&mut rt, Key::Command('p'), ctrl()); typed(&mut rt, "newest");
+    assert_eq!(rt.state.hits.len(), 1);
+    press(&mut rt, Key::Enter, Mods::default()); run(&mut rt, 20);
+    assert_eq!(body(&rt), "newest words");
+    let _ = std::fs::remove_dir_all(&d);
+}
+#[test] fn the_status_bar_shows_what_is_picked() {
+    let d = dir("status");
+    let f = d.join("sizes.txt"); std::fs::create_dir_all(&d).unwrap(); std::fs::write(&f, "one\r\ntwo\r\n").unwrap();
+    let mut rt = start(&d.join("home"), vec![f.clone()]);
+    assert_eq!(rt.state.counts.bytes as u64, std::fs::metadata(&f).unwrap().len());
+    assert!(rt.presented("path").is_none(), "the path is off until picked");
+    rt.state.set.status.path = true; let _ = rt.update(|_, _| {}); run(&mut rt, 2);
+    assert!(rt.presented("path").is_some());
+    for (_, part) in crate::store::StatusBar::PARTS { let s = &mut rt.state.set.status; *part(s) = false; }
+    let _ = rt.update(|_, _| {}); run(&mut rt, 30);
+    assert!(rt.presented("status").unwrap().0[3] < 10.0 && rt.presented("lang").is_none(), "no bar when nothing is picked");
+    let _ = std::fs::remove_dir_all(&d);
+}
+#[test] fn sizes_match_the_file_that_would_be_saved() {
+    use crate::files::{Enc, encode, size, size_text};
+    for e in [Enc::Utf8, Enc::Utf8Bom, Enc::Utf16Le, Enc::Utf16Be] { for s in ["", "one\ntwo\n", "\u{986}\u{9ae}\u{9bf} \u{1f642}\n"] {
+        assert_eq!(size(s, e, false), encode(s, e).len().max(size("", e, false)));
+        assert_eq!(size(s, e, true), encode(&s.replace('\n', "\r\n"), e).len().max(size("", e, false)));
+    } }
+    assert_eq!([0, 1, 1023, 1536, 5 << 20].map(size_text), ["0 bytes", "1 byte", "1023 bytes", "1.5 KB", "5.0 MB"]);
+}
+/// The bar is off at first, and its items do what the keys do.
+#[test] fn the_menu_bar_can_be_switched_on() {
+    if crate::os::MAC { return; }
+    let d = dir("menubar");
+    let mut rt = start(&d, vec![]);
+    assert!(rt.presented("menu-row").is_none());
+    rt.state.set.menu_bar = true; let _ = rt.update(|_, _| {}); run(&mut rt, 4);
+    typed(&mut rt, "words");
+    rt.click_by_role("menuitem", "File"); run(&mut rt, 20);
+    assert!(rt.state.bar.is_open());
+    press(&mut rt, Key::Escape, Mods::default()); run(&mut rt, 20);
+    assert!(!rt.state.bar.is_open());
+    press(&mut rt, Key::Text("!".into()), Mods::default());
+    assert_eq!(body(&rt), "words!", "typing goes on in the note afterwards");
+    let _ = std::fs::remove_dir_all(&d);
 }

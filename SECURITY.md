@@ -6,11 +6,11 @@
   link" hand an address to your default browser, only when you choose them. Google then sees the text you searched for.
 - **Only `http`, `https` and `mailto` links open.** A note can't start a program with `file:` or another scheme.
 - **Runs as you.** It never needs administrator rights and installs no service. Only the installer asks for approval, to write to Program Files.
-- **Spelling is checked by Windows** on your PC.
+- **Spelling is checked by the system** on your computer.
 
 ## Where your text is
 
-`%LOCALAPPDATA%\tPad`: one text file per note in `notes`. `index.json` lists the open tabs and your settings,
+`%LOCALAPPDATA%\tPad`, `~/Library/Application Support/tPad` on macOS or `~/.local/share/tPad` on Linux: one text file per note in `notes`. `index.json` lists the open tabs and your settings,
 `history.json` the closed notes, and each has a `.bak` copy. Closed notes stay there until you choose Clear history.
 
 **They are not encrypted.** Any program running as you can read them, and so can a backup of your profile. So:
@@ -46,4 +46,4 @@ Removing it, or uninstalling, deletes tPad's own entries and no one else's. tPad
 ## Releases
 
 Downloads are built by `.github/workflows/release.yml` on GitHub, which also signs a record of where they came from. Check one with
-`gh attestation verify <file> --repo TriptoAfsin/tPad`. The files have no Windows code signature yet.
+`gh attestation verify <file> --repo TriptoAfsin/tPad`. The files have no Windows code signature yet, and aren't notarised by Apple.

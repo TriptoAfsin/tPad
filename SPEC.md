@@ -1,9 +1,9 @@
 # tPad: locked feature set (v1)
 
-The fastest place on Windows to dump text and find it again. Windows 10/11, x64.
+The fastest place to dump text and find it again. Windows 10 and 11, macOS and Linux.
 
-tPad is built twice, once in **Rust + Rune** (`rune/`) and once in **Blood** (`blood/`), from this one spec. The two are
-then compared with the scorecard at the end, and one is kept.
+tPad was built twice from this one spec, in **Rust + Rune** (`rune/`) and in **Blood** (`blood/`), and compared with the scorecard at
+the end. **The Rust one is tPad** (decided 2 January 2027). Blood is parked until the language has a stable version: no new features go into it.
 
 ## Promises
 
@@ -68,6 +68,9 @@ Every item has an ID so each build can be checked against it.
 | T4 | Body text is at least 7:1 against the background in every built-in theme, other text at least 4.5:1 |
 | T6 | Accent colour: the theme's own, the one Windows uses, eight presets or any hex code. It is lightened or darkened until it reads at 4.5:1 on the theme |
 | T5 | Settings picks the editor's font from the fonts installed in Windows, shown in their own typeface, and its size from 9 to 32. Zoom works on top of that size |
+| T7 | Interface size makes the whole window larger or smaller, from 80% to 200% |
+| T8 | Settings pick what the status bar shows: line and column, words and characters, file size, file path (off at first), language, encoding, zoom. With nothing picked the bar goes |
+| T9 | Menu bar with File, Edit, View and Help. macOS has it at the top of the screen with About, Settings, Hide and Quit. On Windows and Linux it is a setting, off at first |
 
 ### Right-click
 
@@ -125,7 +128,7 @@ Plugins, LSP, terminal, git, file tree, sync, AI.
 
 Both builds are release builds on the same PC, run in turn.
 
-Measured 2 January 2027, the apps in turn after one warm-up, four to nine launches each, middle value. Each app opened what it had: 20 notes for tPad, 70 tabs for Windows Notepad, four files for Winc, its last session for Notepad++.
+Made before the move to Rust alone. Measured 2 January 2027, the apps in turn after one warm-up, four to nine launches each, middle value. Each app opened what it had: 20 notes for tPad, 70 tabs for Windows Notepad, four files for Winc, its last session for Notepad++.
 
 | Measure | Target | Rust | Blood | Windows Notepad | Winc | Notepad++ |
 |---|---|---|---|---|---|---|

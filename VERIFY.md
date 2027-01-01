@@ -1,6 +1,6 @@
 # Checking a change
 
-Windows 10 or 11, Rust stable. Run from `rune/`.
+Rust stable, on any of the three systems. Run from `rune/`. `check.yml` runs the tests on all of them after a push.
 
 ## Every change
 
