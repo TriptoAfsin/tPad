@@ -93,7 +93,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
 // Title bar, tabs and shelf
 fn title_bar(s: &App, cx: &mut Cx<App>, l: &Look) -> El {
     // Under the menu bar the whole row is free: the window's buttons are up there.
-    let (left, right) = if menus_on(s) { (FRAME, FRAME) } else { let e = cx.chrome_insets(); (e.leading.max(FRAME), e.trailing.max(FRAME)) };
+    let (left, right) = if menus_on(s) { (FRAME, FRAME) } else { let e = cx.chrome_insets(); (if e.leading > 0.0 { e.leading + FRAME } else { FRAME }, e.trailing.max(FRAME)) };
     cx.caption_color(l.text);
     let n = s.live().count().max(1) as f32;
     // Every tab is exactly this wide: they shrink together, then the row scrolls.
