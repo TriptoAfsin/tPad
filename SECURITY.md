@@ -10,7 +10,8 @@
 
 ## Where your text is
 
-`%LOCALAPPDATA%\tPad`: one text file per note, and `index.json`. Closed notes stay there until you choose Clear history.
+`%LOCALAPPDATA%\tPad`: one text file per note in `notes`. `index.json` lists the open tabs and your settings,
+`history.json` the closed notes, and each has a `.bak` copy. Closed notes stay there until you choose Clear history.
 
 **They are not encrypted.** Any program running as you can read them, and so can a backup of your profile. So:
 

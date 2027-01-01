@@ -1,4 +1,5 @@
-//! Notes on disk. Each note is a plain text file, plus one index with tabs and settings.
+//! Notes on disk. Each note is a plain text file. `index.json` holds the open tabs and the settings and is written as
+//! you type. `history.json` lists the closed notes and is written only when that list changes, so a long history costs nothing.
 //! `TPAD_HOME` moves the folder (tests and benchmarks use it).
 use crate::files;
 use serde::{Deserialize, Serialize};
@@ -52,7 +53,9 @@ impl Default for Settings {
 }
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
 #[serde(default)]
-pub struct Index { pub next: u64, pub active: u64, pub notes: Vec<Meta>, pub settings: Settings }
+pub struct Index { pub next: u64, pub active: u64, pub notes: Vec<Meta>, pub settings: Settings,
+    /// The closed notes came from the index, where tPad kept them at first, and need moving to `history.json`.
+    #[serde(skip)] pub move_history: bool }
 
 pub struct Store { pub dir: PathBuf }
 impl Store {
@@ -64,27 +67,44 @@ impl Store {
     }
     pub fn at(dir: &Path) -> Self { let _ = fs::create_dir_all(dir.join("notes")); Store { dir: dir.into() } }
     pub fn note_path(&self, id: u64) -> PathBuf { self.dir.join("notes").join(format!("{id}.txt")) }
-    /// Reads the index. If it is damaged, falls back to the last good copy, then rebuilds from the notes themselves.
+    /// Every note, open and closed. A damaged list falls back to its last good copy, then to the notes themselves.
     pub fn load(&self) -> Index {
-        let read = |n: &str| serde_json::from_slice::<Index>(&fs::read(self.dir.join(n)).ok()?).ok();
-        let mut ix = read("index.json").or_else(|| read("index.bak")).unwrap_or_default();
-        let known: std::collections::HashSet<u64> = ix.notes.iter().map(|m| m.id).collect();
+        fn read<T: serde::de::DeserializeOwned>(p: PathBuf) -> Option<T> { serde_json::from_slice(&fs::read(p).ok()?).ok() }
+        let mut ix: Index = read(self.dir.join("index.json")).or_else(|| read(self.dir.join("index.bak"))).unwrap_or_default();
+        ix.move_history = ix.notes.iter().any(|m| m.closed.is_some());
+        let mut known: std::collections::HashSet<u64> = ix.notes.iter().map(|m| m.id).collect();
+        let history: Option<Vec<Meta>> = read(self.dir.join("history.json")).or_else(|| read(self.dir.join("history.bak")));
+        // Without a readable history its notes still turn up below. They stay closed, or every one would become a tab.
+        let lost = history.is_none() && self.dir.join("history.json").exists();
+        // A note in both lists was being closed or reopened when tPad stopped. The index wins, so it is an open tab.
+        ix.notes.extend(history.unwrap_or_default().into_iter().filter(|m| known.insert(m.id)));
         for e in fs::read_dir(self.dir.join("notes")).into_iter().flatten().flatten() {
             let Some(id) = e.file_name().to_str().and_then(|n| n.strip_suffix(".txt")).and_then(|n| n.parse::<u64>().ok()) else { continue };
             if !known.contains(&id) {
                 let title = self.text(id).map(|t| first_line(&t)).unwrap_or_default();
-                ix.notes.push(Meta { id, title, edited: now(), ..Meta::default() });
+                ix.notes.push(Meta { id, title, edited: now(), closed: lost.then(now), ..Meta::default() });
             }
         }
+        ix.move_history |= lost;
         ix.next = ix.next.max(ix.notes.iter().map(|m| m.id + 1).max().unwrap_or(1));
         ix
     }
     pub fn text(&self, id: u64) -> io::Result<String> { fs::read_to_string(self.note_path(id)) }
     pub fn save_text(&self, id: u64, text: &str) -> io::Result<()> { files::write_atomic(&self.note_path(id), text.as_bytes()) }
-    pub fn save_index(&self, ix: &Index) -> io::Result<()> {
-        let p = self.dir.join("index.json");
-        if p.exists() { let _ = fs::copy(&p, self.dir.join("index.bak")); }
-        files::write_atomic(&p, &serde_json::to_vec(ix).map_err(io::Error::other)?)
+    pub fn save_index(&self, ix: &Index) -> io::Result<()> { self.save_list("index", ix) }
+    pub fn save_history(&self, closed: &[Meta]) -> io::Result<()> { self.save_list("history", &closed) }
+    fn save_list(&self, name: &str, list: &impl Serialize) -> io::Result<()> {
+        let p = self.dir.join(format!("{name}.json"));
+        if p.exists() { let _ = fs::copy(&p, self.dir.join(format!("{name}.bak"))); }
+        files::write_atomic(&p, &serde_json::to_vec(list).map_err(io::Error::other)?)
+    }
+    /// The text of many notes at once. Small files wait on the disk more than on the processor, so a few threads share them.
+    pub fn read_all(&self, ids: &[u64]) -> Vec<(u64, String)> {
+        let n = std::thread::available_parallelism().map_or(2, |n| n.get()).min(8);
+        std::thread::scope(|s| {
+            let parts: Vec<_> = ids.chunks(ids.len().div_ceil(n).max(32)).map(|c| s.spawn(move || c.iter().filter_map(|&id| Some((id, self.text(id).ok()?))).collect::<Vec<_>>())).collect();
+            parts.into_iter().flat_map(|p| p.join().unwrap_or_default()).collect()
+        })
     }
     pub fn forget(&self, id: u64) { let _ = fs::remove_file(self.note_path(id)); }
 }
@@ -138,6 +158,28 @@ mod tests {
         s.save_index(&ix).unwrap(); s.save_index(&ix).unwrap();
         fs::write(s.dir.join("index.json"), b"").unwrap();
         assert_eq!(s.load().notes, ix.notes);
+        fs::remove_dir_all(&s.dir).unwrap();
+    }
+    #[test] fn history_has_its_own_file() {
+        let s = tmp("hist");
+        let (open, shut) = (Meta { id: 1, ..Meta::default() }, Meta { id: 2, closed: Some(5), ..Meta::default() });
+        for id in [1, 2] { s.save_text(id, "x").unwrap(); }
+        // The first layout kept both in the index.
+        s.save_index(&Index { notes: vec![open.clone(), shut.clone()], ..Index::default() }).unwrap();
+        let ix = s.load();
+        assert!(ix.move_history && ix.notes == [open.clone(), shut.clone()]);
+        s.save_history(std::slice::from_ref(&shut)).unwrap();
+        s.save_index(&Index { notes: vec![open.clone()], ..Index::default() }).unwrap();
+        let ix = s.load();
+        assert!(!ix.move_history && ix.notes == [open.clone(), shut.clone()]);
+        // Stopped between the two writes of a close: still an open tab, and only once.
+        s.save_history(&[shut, Meta { closed: Some(6), ..open }]).unwrap();
+        assert_eq!(s.load().notes.iter().map(|m| (m.id, m.closed)).collect::<Vec<_>>(), [(1, None), (2, Some(5))]);
+        // A history nobody can read comes back from the notes, closed rather than as tabs.
+        for f in ["history.json", "history.bak"] { fs::write(s.dir.join(f), b"{").unwrap(); }
+        let ix = s.load();
+        assert!(ix.move_history && ix.notes.len() == 2 && ix.notes[1].closed.is_some());
+        assert_eq!(s.read_all(&[1, 2, 9]).len(), 2);
         fs::remove_dir_all(&s.dir).unwrap();
     }
     #[test] fn names_notes_without_leaking() {

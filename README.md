@@ -75,7 +75,7 @@ file, taking the apps in turn after one warm-up. The two 20-note rows average fo
 | tPad, a 9.8 MB note | 178 ms | 221 ms | 132 MB | |
 | tPad, Blood build, a 9.8 MB note | 64 ms | 105 ms | 48 MB | |
 
-Each app opened what it had, so read this as a rough guide. Typing costs the Rust build about 4 ms a key.
+Each app opened what it had, so read this as a rough guide. Typing costs the Rust build about 3 ms a key.
 
 ## Build it
 
@@ -107,6 +107,19 @@ cargo build --release
 
 They're plain text files in `%LOCALAPPDATA%\tPad`, and they are **not encrypted**. Don't keep passwords in them. See
 [SECURITY.md](SECURITY.md).
+
+Typing saves after a quarter-second pause, and at least every 0.7 seconds while you keep going. Each save writes a new file
+and swaps it in, so a crash can't leave half a note. A note over 1 MB waits for a 0.6 second pause, and a 10 MB one is saved
+about every 4 seconds while you type without stopping.
+
+A long history costs almost nothing. Measured while typing 150 letters, before and after the closed notes got their own file
+and big notes their own schedule:
+
+| | Written to disk | Processor per key |
+|---|---|---|
+| 20 notes | 71 → 64 KB | 4.7 → 2.8 ms |
+| 5,000 closed notes | 7.9 → 0.85 MB, most of it the one-time move | 5.2 → 4.0 ms |
+| A 9.8 MB note | 100 → 20 MB | 43.5 → 11.4 ms |
 
 ## The Blood build
 

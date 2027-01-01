@@ -177,6 +177,7 @@ pub fn unspelled(s: &str, has: impl Fn(&[&str]) -> bool) -> Vec<Range<usize>> {
         _ => &["none"],
     } };
     let mut out = vec![];
+    if s.is_ascii() && !s.contains("://") { return out; }
     let mut at = 0;
     for w in s.split_inclusive(char::is_whitespace) {
         let word = w.trim_end();

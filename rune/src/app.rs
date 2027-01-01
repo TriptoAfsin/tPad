@@ -26,7 +26,7 @@ impl Note {
     pub fn prose(&self) -> bool { matches!(self.lang(), "text" | "markdown") }
 }
 
-enum Job { Text(u64, String), Index(Box<Index>), Forget(u64), Done(mpsc::Sender<()>) }
+enum Job { Text(u64, String), History(Vec<Meta>), Index(Box<Index>), Forget(u64), Done(mpsc::Sender<()>) }
 
 #[derive(Clone, PartialEq)]
 pub enum MenuKind { Editor, Tab(u64), Language }
@@ -76,22 +76,41 @@ pub struct App {
     failed: std::sync::Arc<std::sync::Mutex<Option<String>>>,
     started: bool,
     open_first: Vec<PathBuf>,
+    /// The closed notes differ from `history.json`.
+    history_changed: bool,
+    /// The note and version on screen, and when its typing counts as paused.
+    edit: (u64, u64, f64),
 }
 
-pub fn open() -> App { App::new(Store::open(), std::env::args_os().skip(1).map(PathBuf::from).filter(|p| p.is_file()).collect()) }
+/// Bytes above which counting waits for a pause in the typing.
+const BIG: usize = 200_000;
 
-pub fn saved_frame() -> Option<crate::store::Frame> { Store::open().load().settings.frame }
+pub fn open() -> App {
+    let store = Store::open();
+    let ix = READ.lock().unwrap().take().unwrap_or_else(|| store.load());
+    App::with(store, ix, std::env::args_os().skip(1).map(PathBuf::from).filter(|p| p.is_file()).collect())
+}
+/// The notes read for the window's place, kept so launch reads them once.
+static READ: std::sync::Mutex<Option<Index>> = std::sync::Mutex::new(None);
+
+pub fn saved_frame() -> Option<crate::store::Frame> {
+    let ix = Store::open().load();
+    let f = ix.settings.frame;
+    *READ.lock().unwrap() = Some(ix);
+    f
+}
 
 impl App {
     pub fn remember_frame(&mut self, f: crate::store::Frame, tx: &mut Tx) { if self.set.frame != Some(f) { self.set.frame = Some(f); self.mark(None, tx); } }
-    pub fn new(store: Store, open_first: Vec<PathBuf>) -> Self {
-        let ix = store.load();
+    #[cfg(test)]
+    pub fn new(store: Store, open_first: Vec<PathBuf>) -> Self { let ix = store.load(); Self::with(store, ix, open_first) }
+    fn with(store: Store, ix: Index, open_first: Vec<PathBuf>) -> Self {
         let mut a = App {
             themes: themes::all(&store.dir.join("themes")).0, over: None,
             store, notes: vec![], closed: vec![], active: ix.active, next: ix.next, set: ix.settings,
             menu: None, panel: None, goto: None, rename: None, notice: None, find: Find::default(), query: TextEdit::new(""), texts: HashMap::new(), hits: vec![],
             clear_armed: false, fonts: vec![], font_list: false, font_q: TextEdit::new(""), accent_q: TextEdit::new(""), counts: Counts::default(), unspelled: HashMap::new(), compare: None, diff: DiffState::default(), column: false, counted: None, dirty: HashSet::new(), since: None, due: 0.0, writer: None,
-            failed: Default::default(), started: false, open_first,
+            failed: Default::default(), started: false, open_first, history_changed: ix.move_history, edit: (0, 0, 0.0),
         };
         a.find.q = TextEdit::new("");
         a.find.with = TextEdit::new("");
@@ -259,6 +278,7 @@ impl App {
         let m = n.meta.clone();
         if self.dirty.remove(&id) { let s = self.notes[i].doc.text.to_string(); self.job(Job::Text(id, s)); }
         self.closed.push(m);
+        self.history_changed = true;
     }
     pub fn reopen(&mut self, id: Option<u64>, tx: &mut Tx) {
         let id = id.or_else(|| self.closed.iter().max_by_key(|m| (m.closed, m.id)).map(|m| m.id));
@@ -266,6 +286,7 @@ impl App {
         if self.ix(id).is_some_and(|i| self.notes[i].dying.is_none()) { return self.select(id, tx); }
         let Some(c) = self.closed.iter().position(|m| m.id == id) else { return };
         let mut m = self.closed.remove(c);
+        self.history_changed = true;
         m.closed = None;
         // It may still be animating out, with its text only now being written: take it back as it is.
         if let Some(i) = self.ix(id) { self.notes[i].dying = None; self.notes[i].meta = m; }
@@ -338,7 +359,10 @@ impl App {
         if let Some(id) = id && self.ix(id).is_some_and(|i| !self.notes[i].temp) { self.dirty.insert(id); }
         let now = tx.clock();
         let since = *self.since.get_or_insert(now);
-        self.due = (now + 0.25).min(since + 0.7);
+        // A save writes the whole note, so a big one waits for a longer pause: 10 MB at most every 4 seconds while typing.
+        let mb = id.and_then(|id| self.ix(id)).map_or(0.0, |i| self.notes[i].doc.text.len() as f64 / 1e6);
+        let (pause, most) = if mb < 1.0 { (0.25, 0.7) } else { (0.6, (0.7 + mb / 3.0).min(5.0)) };
+        self.due = (now + pause).min(since + most);
         tx.wake_at(self.due);
     }
     /// Edits that the writer hasn't been handed yet.
@@ -352,17 +376,20 @@ impl App {
             std::thread::spawn(move || {
                 while let Ok(first) = rx.recv() {
                     // Only the newest version of each thing needs writing.
-                    let (mut texts, mut index, mut done) = (HashMap::new(), None, vec![]);
+                    let (mut texts, mut history, mut index, mut done) = (HashMap::new(), None, None, vec![]);
                     for j in std::iter::once(first).chain(rx.try_iter()) {
                         match j {
                             Job::Text(id, s) => { texts.insert(id, Some(s)); }
                             Job::Forget(id) => { texts.insert(id, None); }
                             Job::Index(i) => index = Some(i),
+                            Job::History(h) => history = Some(h),
                             Job::Done(d) => done.push(d),
                         }
                     }
                     let mut err = None;
                     for (id, s) in texts { match s { Some(s) => if let Err(e) = store.save_text(id, &s) { err = Some(e) }, None => store.forget(id) } }
+                    // Before the index: a note must be in one of them if tPad stops in between.
+                    if let Some(h) = history && let Err(e) = store.save_history(&h) { err = Some(e); }
                     if let Some(i) = index && let Err(e) = store.save_index(&i) { err = Some(e); }
                     if let Some(e) = err { *failed.lock().unwrap() = Some(e.to_string()); }
                     for d in done { let _ = d.send(()); }
@@ -374,10 +401,11 @@ impl App {
     }
     fn index(&self) -> Index {
         let open = self.live().filter(|n| !n.temp).map(|n| { let mut m = n.meta.clone(); if n.loaded { m.caret = n.doc.range().0; } m });
-        Index { next: self.next, active: self.active, notes: open.chain(self.closed.iter().cloned()).collect(), settings: self.set.clone() }
+        Index { next: self.next, active: self.active, notes: open.collect(), settings: self.set.clone(), move_history: false }
     }
     pub fn flush(&mut self) {
         for id in std::mem::take(&mut self.dirty) { if let Some(i) = self.ix(id) { let s = self.notes[i].doc.text.to_string(); self.job(Job::Text(id, s)); } }
+        if std::mem::take(&mut self.history_changed) { self.job(Job::History(self.closed.clone())); }
         let ix = Box::new(self.index());
         self.job(Job::Index(ix));
         self.since = None;
@@ -404,14 +432,20 @@ impl App {
         if self.since.is_some() && now >= self.due { self.flush(); }
         if let Some(e) = self.failed.lock().unwrap().take() { self.notice = Some(Notice { text: format!("Couldn't save your notes: {e}"), fixes: vec![], until: None }); hit = true; }
         if self.notice.as_ref().is_some_and(|n| n.until.is_some_and(|u| now >= u)) { self.notice = None; hit = true; }
-        self.refresh();
-        hit
+        let (id, rev) = { let n = self.cur(); (n.meta.id, n.doc.content_revision()) };
+        if (self.edit.0, self.edit.1) != (id, rev) { self.edit = (id, rev, now + 0.3); if self.cur().doc.text.len() > BIG { tx.wake_at(self.edit.2); } }
+        let before = self.counted;
+        self.refresh_at(now);
+        hit || before != self.counted
     }
     /// Brings the counts and find results up to date with the text.
-    pub fn refresh(&mut self) {
+    pub fn refresh(&mut self) { self.refresh_at(f64::MAX) }
+    /// Counts and spelling for the text on screen. A big note keeps its last count until the typing pauses.
+    fn refresh_at(&mut self, now: f64) {
         let n = self.cur();
         let (id, rev) = (n.meta.id, n.doc.content_revision());
-        if self.counted != Some((id, rev)) {
+        let busy = n.doc.text.len() > BIG && now < self.edit.2 && self.counted.is_some_and(|c| c.0 == id);
+        if self.counted != Some((id, rev)) && !busy {
             self.counts = Counts { words: t::count_words(&n.doc.text), chars: n.doc.text.chars().count() };
             self.counted = Some((id, rev));
         }
@@ -593,7 +627,8 @@ impl App {
     pub fn show_history(&mut self) {
         self.panel = Some(Panel::History);
         let ids: Vec<u64> = self.closed.iter().map(|m| m.id).chain(self.notes.iter().filter(|n| !n.loaded).map(|n| n.meta.id)).collect();
-        for id in ids { if !self.texts.contains_key(&id) && let Ok(s) = self.store.text(id) { self.texts.insert(id, s); } }
+        let ids: Vec<u64> = ids.into_iter().filter(|id| !self.texts.contains_key(id)).collect();
+        self.texts.extend(self.store.read_all(&ids));
         self.query = TextEdit::new("");
         self.search();
     }
@@ -607,6 +642,7 @@ impl App {
         if !self.clear_armed { self.clear_armed = true; return; }
         self.clear_armed = false;
         for m in std::mem::take(&mut self.closed) { self.job(Job::Forget(m.id)); self.texts.remove(&m.id); }
+        self.history_changed = true;
         self.search();
         self.mark(None, tx);
     }
