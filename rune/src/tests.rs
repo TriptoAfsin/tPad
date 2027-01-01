@@ -340,3 +340,17 @@ fn body(rt: &Runtime<App>) -> String { rt.state.cur().doc.text.to_string() }
     rt.state.finish();
     std::fs::remove_dir_all(&d).unwrap();
 }
+#[test] fn escape_closes_every_dialog() {
+    let d = dir("escape");
+    let mut rt = start(&d, vec![]);
+    for name in ["Keyboard shortcuts", "About tPad"] {
+        press(&mut rt, Key::Command(','), ctrl()); run(&mut rt, 20);
+        assert!(rt.state.panel == Some(Panel::Settings));
+        rt.click_by_role("button", name); run(&mut rt, 20);
+        assert!(rt.state.panel == Some(if name == "About tPad" { Panel::About } else { Panel::Keys }), "{name}");
+        press(&mut rt, Key::Escape, Mods::default()); run(&mut rt, 20);
+        assert!(rt.state.panel.is_none(), "Esc closes {name}");
+    }
+    rt.state.finish();
+    std::fs::remove_dir_all(&d).unwrap();
+}

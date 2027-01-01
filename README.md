@@ -2,6 +2,8 @@
 
 A very fast notepad for Windows. A new tab is a new note, everything is saved as you type, and nothing leaves your PC.
 
+<img src="assets/tpad-128.png" width="72" alt="tPad icon">
+
 ![tPad with tabs in the Light theme](docs/screens/tabs.png)
 
 **Status:** early. The Rust build works and has no release yet, so you build it yourself.
@@ -31,6 +33,7 @@ every note you ever dumped, open or closed.
 | ![Shelf view](docs/screens/shelf.png) Shelf, in Charcoal | ![Right-click menu](docs/screens/menu.png) Right-click, in Carbon |
 | ![Split window](docs/screens/split.png) Split window | ![Comparing two versions](docs/screens/diff.png) Compare |
 | ![Find and replace](docs/screens/find.png) Find and replace, in Latte | ![History search](docs/screens/history.png) Search every note, in Mocha |
+| ![About](docs/screens/about.png) About, in tFiles | ![Numbers](docs/screens/numbers.png) Code with line numbers |
 | ![Settings](docs/screens/settings.png) Settings, in Nord | ![Shortcuts](docs/screens/shortcuts.png) Shortcuts (F1) |
 
 ## Your own theme
@@ -60,15 +63,19 @@ Files live in `%LOCALAPPDATA%\tPad\themes`. List only what you want to change, a
 
 ## Speed
 
-Measured on one PC (Ryzen 9 9900X, Windows 11). Middle of five launches, after one warm-up.
+Measured on one PC (Ryzen 9 9900X, Windows 11) on 2 January 2027. Middle of nine launches, five for Notepad++ and the big
+file, taking the apps in turn after one warm-up. The two 20-note rows average four such rounds.
 
 | | Window appears | Text on screen | Memory | Program |
 |---|---|---|---|---|
-| **tPad**, 20 notes | 59 ms | 97 ms | 68 MB | 27 MB |
-| Winc, 4 files | 90 ms | 129 ms | 54 MB | 25 MB |
-| Notepad++, its last session | 256 ms | 525 ms | 69 MB | 8 MB |
+| **tPad**, 20 notes | 63 ms | 98 ms | 68 MB | 27 MB |
+| **tPad, Blood build**, 20 notes | 57 ms | 109 ms | 43 MB | 1.2 MB |
+| Winc, 4 files | 85 ms | 120 ms | 54 MB | 25 MB |
+| Notepad++, its last session | 258 ms | 528 ms | 69 MB | 8 MB |
+| tPad, a 9.8 MB note | 178 ms | 221 ms | 132 MB | |
+| tPad, Blood build, a 9.8 MB note | 64 ms | 105 ms | 48 MB | |
 
-Each app opened what it had, so read this as a rough guide. A 9.8 MB log opened in 0.2 s, and typing cost about 4 ms a key.
+Each app opened what it had, so read this as a rough guide. Typing costs the Rust build about 4 ms a key.
 
 ## Build it
 
@@ -104,8 +111,8 @@ They're plain text files in `%LOCALAPPDATA%\tPad`, and they are **not encrypted*
 ## The Blood build
 
 tPad is being built a second time in [Blood](https://blood-lang.org), to compare the two. It runs, and it keeps the main
-promise: a new tab is a note, it saves as you type, and closing it never asks. It is 1.1 MB and uses 44 MB of memory, and
-it starts about 16 ms later than the Rust build. Numbers for both are in the scorecard in [SPEC.md](SPEC.md).
+promise: a new tab is a note, it saves as you type, and closing it never asks. It is 1.2 MB and uses 43 MB of memory. Its
+text appears about 11 ms later than the Rust build's, but a 9.8 MB note opens in half the time. Numbers for both are in the scorecard in [SPEC.md](SPEC.md).
 
 It still looks like NotepadBlood, the editor it is based on. History search, the thirteen themes, accent colours, the shelf,
 split, compare, spell check and the full right-click menu aren't there yet. Its notes are in `%LOCALAPPDATA%\tPad Blood`,
@@ -116,7 +123,7 @@ With Blood 0.0.30 and LLVM installed:
 ```powershell
 cd blood
 blood test
-blood build notepad.main --release -o build/tpad-blood.exe
+python ..\scripts\blood.py   # builds build\tpad-blood.exe and adds its icon
 ```
 
 Based on NotepadBlood by culuagrok, under the MIT licence in `blood/LICENSE`.

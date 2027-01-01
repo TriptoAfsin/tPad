@@ -30,6 +30,7 @@ SHOTS = [
     ("find", "find", "960x600", "Light", "Latte", "Dark"), ("history", "history", "960x600", "Dark", "Light", "Mocha"),
     ("settings", "settings", "960x700", "Dark", "Light", "Nord"), ("shortcuts", "keys", "960x700", "Dark", "Light", "Dark"),
     ("split", "split", "960x600", "Dark", "Light", "Charcoal"), ("diff", "diff", "960x600", "Light", "Light", "Dark"), ("diff-dark", "diff", "960x600", "Dark", "Light", "Carbon"),
+    ("about", "about", "960x600", "Dark", "Light", "tFiles"),
     ("accent", None, "960x600", "Dark", "Light", "Carbon", "#EC4899"),
     ("grey", "theme", "960x600", "Dark", "Light", "Grey"),
     ("notepad", None, "960x600", "Dark", "Light", "Notepad"), ("tfiles", "shelf", "960x600", "Dark", "Light", "tFiles"),

@@ -174,6 +174,8 @@ static HMENU build_menu(void) {
     item(t,65,L"UTF-16 LE");
     item(t,66,L"UTF-16 BE");
     legacy_menus(m);
+    m = submenu(bar,L"&Help");
+    item(m,134,L"&About tPad");
     if (!engine_mode) {
         for (int id = 140; id <= 147; ++id) EnableMenuItem(bar, (UINT)id, MF_BYCOMMAND | MF_GRAYED);
     }
@@ -675,7 +677,30 @@ int np_choose(int save) {
     return save ? GetSaveFileNameW(&file) : GetOpenFileNameW(&file);
 }
 
+static HRESULT CALLBACK about_link(HWND box, UINT note, WPARAM wp, LPARAM lp, LONG_PTR data) {
+    (void)wp; (void)data;
+    // Only the links written below: the text is ours.
+    if (note == TDN_HYPERLINK_CLICKED) ShellExecuteW(box,L"open",(const WCHAR*)lp,NULL,NULL,SW_SHOWNORMAL);
+    return S_OK;
+}
+static void about(void) {
+    TASKDIALOGCONFIG box = { .cbSize=sizeof box, .hwndParent=frame, .hInstance=GetModuleHandleW(NULL),
+        .dwFlags=TDF_ENABLE_HYPERLINKS|TDF_ALLOW_DIALOG_CANCELLATION|TDF_POSITION_RELATIVE_TO_WINDOW,
+        .dwCommonButtons=TDCBF_CLOSE_BUTTON, .pszWindowTitle=L"About tPad", .pszMainIcon=MAKEINTRESOURCEW(1),
+        .pszMainInstruction=L"tPad",
+        .pszContent=L"Version 0.1.0, Blood build\n\nA fast notepad where a new tab is a new note.\n"
+            L"Built with Blood, on NotepadBlood by culuagrok. Free under the MIT licence.\n\n"
+            L"<a href=\"https://github.com/TriptoAfsin/tPad\">Source code</a>    "
+            L"<a href=\"https://github.com/TriptoAfsin/tPad/issues\">Report a problem</a>",
+        .pfCallback=about_link };
+    // Looked up when needed: only version 6 of the common controls has it, and a program without our manifest gets version 5.
+    HRESULT (WINAPI *show)(const TASKDIALOGCONFIG*,int*,int*,BOOL*) =
+        (HRESULT (WINAPI *)(const TASKDIALOGCONFIG*,int*,int*,BOOL*))(void*)GetProcAddress(GetModuleHandleW(L"comctl32.dll"),"TaskDialogIndirect");
+    if (show) show(&box,NULL,NULL,NULL);
+    else MessageBoxW(frame,L"tPad 0.1.0, Blood build",L"About tPad",MB_OK);
+}
 static void dispatch_command(int cmd) {
+    if (cmd==134) { about(); return; }
     if (cmd==27) cmd = look_dark() ? 20 : 21;
     if (cmd==133) {
         chrome.bar = !chrome.bar;

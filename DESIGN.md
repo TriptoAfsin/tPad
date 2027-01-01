@@ -31,11 +31,17 @@ Interface: Segoe UI Variable. Page: the chosen font, Cascadia Mono 14 to start w
 
 | | |
 |---|---|
-| Title bar | 40 |
+| Title bar | 48 |
 | Tab, shelf row | 34 and 32 high, 7 corners. Tabs share one width, 124 at least. A 16-high line separates them, except beside the active tab and the one under the pointer |
 | Icon button | 28, with a 16-point icon drawn at 1.4 |
 | Dialog | 12 corners, 1-point border, 428 wide at most, 12 from the window's edge at least |
+| Find, history | 12 in from the page's top and right edges |
 | Shelf | 232 |
+
+## Icon
+
+`assets/tpad.svg`: a charcoal notepad with a ringed top and the lime "t" from tFiles. `assets/tpad-small.svg` has fewer, thicker
+rings and flat colours for 32 and below. Change the SVGs, then run `python scripts/icon.py` to remake every size for both builds.
 
 ## Motion
 
@@ -44,7 +50,7 @@ off when Windows has animations turned off.
 
 ## Dialogs
 
-Settings and shortcuts dim the page. Find and compare don't, because you need to see the text. Esc closes all of them and
+Settings, shortcuts and About dim the page. Find and compare don't, because you need to see the text. Esc closes all of them and
 puts the caret back where it was.
 
 ## Words

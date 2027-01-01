@@ -105,6 +105,7 @@ Convert never replaces text when the input is invalid. It says what is wrong and
 | L8 | Settings and the shortcut list are dialogs. Find and replace is a floating dialog that lists the matches and leaves the page lit |
 | L9 | Split window: two notes side by side, both editable, with a divider that drags. Ctrl+\\ or "Open beside" on a tab. Kept over a restart |
 | L10 | Every action has a key or can be reached with keys alone. F1 lists the shortcuts |
+| L11 | The icon is a notepad with the "t" from tFiles. About shows it with the version and links to the source, the issue list and the licence |
 | L5 | Motion never delays typing, lasts 200 ms at most, and is off when Windows has animations turned off |
 
 History opens from the clock icon, and a status bar sits below. Reference: `docs/design/mockups.html` (Tabs and Shelf).
@@ -121,16 +122,15 @@ Plugins, LSP, terminal, git, file tree, sync, AI.
 
 Both builds are release builds on the same PC, run in turn.
 
-Measured 1 January 2027. tPad: nine launches each, the two builds in turn, after one warm-up. Winc and Notepad++: five
-launches. Middle value. Each app opened what it had: 20 notes for tPad, four files for Winc, its last session for Notepad++.
+Measured 2 January 2027, the four apps in turn after one warm-up. Nine launches each, five for Notepad++ and the 9.8 MB file. The two launch times for tPad average four rounds. Middle value. Each app opened what it had: 20 notes for tPad, four files for Winc, its last session for Notepad++.
 
 | Measure | Target | Rust | Blood | Winc | Notepad++ |
 |---|---|---|---|---|---|
-| Launch to text on screen | 100 ms | **95 ms** | 111 ms | 129 ms | 525 ms |
-| Working set | 60 MB | 68 MB | **44 MB** | 54 MB | 69 MB |
-| Program size | 10 MB | 27 MB | **1.1 MB** | 25 MB | 8 MB |
-| Processor time while idle, over 4 s | 0 | 16 ms | **0 ms** | not measured | not measured |
-| Open a 9.8 MB file | 500 ms | 176 ms | not measured | not measured | not measured |
+| Launch to text on screen | 100 ms | **98 ms** | 109 ms | 120 ms | 528 ms |
+| Working set | 60 MB | 68 MB | **43 MB** | 54 MB | 69 MB |
+| Program size | 10 MB | 27 MB | **1.2 MB** | 25 MB | 8 MB |
+| Processor time while idle, over 3 s | 0 | 16 ms | **0 ms** | 109 ms | **0 ms** |
+| Open a 9.8 MB file | 500 ms | 221 ms | **105 ms** | not measured | not measured |
 | Exact text on disk when killed 1 s after typing | always | 12 of 12 | 12 of 12 | not measured | not measured |
 | Features | all IDs above | built, some still to be tried by hand | notes, files and find. The rest is open | not scored | not scored |
 

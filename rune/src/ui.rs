@@ -7,6 +7,8 @@ use rune_kit::{SplitPane, Dialog, DialogMetrics, CodeEditor, IconButton, IconBut
 pub const BAR: f32 = 48.0;
 /// The frame showing around the page.
 const FRAME: f32 = 8.0;
+/// How far find and history float inside the page.
+const FLOAT: f32 = 12.0;
 const TAB_MAX: f32 = 184.0;
 /// Corner radius of the page card.
 const PAGE: f32 = 10.0;
@@ -61,7 +63,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let main = row().grow(1.0).w_full().min_h(0.0).child(shelf(s, &l)).child(row().grow(1.0).h_full().min_w(0.0).pl(if s.set.shelf { 0.0 } else { FRAME }).pr(FRAME).child(body));
     let mut root = col().key("root").w_full().h_full().fill(l.panel).child(title_bar(s, cx, &l)).child(main).child(status(s, &l, &mut layer))
         .on_drop_files(|s: &mut App, p, tx| for p in p { s.open_path(p, tx) });
-    match s.panel { Some(Panel::History) => root = root.child(panel(s, cx, &l)), Some(Panel::Settings) => settings(s, cx, &l, &mut layer), Some(Panel::Keys) => shortcuts(cx, &l, &mut layer), None => {} }
+    match s.panel { Some(Panel::History) => root = root.child(panel(s, cx, &l)), Some(Panel::Settings) => settings(s, cx, &l, &mut layer), Some(Panel::Keys) => shortcuts(cx, &l, &mut layer), Some(Panel::About) => about(cx, &l, &mut layer), None => {} }
     if s.find.open { root = root.child(find_box(s, cx, &l)); }
     if let Some(m) = &s.menu { menu(s, m, &l, &mut layer); }
     root.children(layer)
@@ -114,7 +116,7 @@ fn tab(s: &App, n: &Note, w: f32, l: &Look) -> El {
     if let Some(m) = marks(n, l) { face = face.child(m); }
     face = face.child(name(s, n, l, active));
     if let Some(d) = unsaved(s, n, l) { face = face.child(d); }
-    if !n.meta.pinned { face = face.child(closer(id, l)); }
+    if !n.meta.pinned { face = face.child(closer(id, l).opacity(if active || s.over == Some(id) { 1.0 } else { 0.55 }).motion(QUICK)); }
     let gone = n.born.is_some() || n.dying.is_some();
     row().key(format!("tab-{id}")).animated_width(if gone { 0.0 } else { w }, QUICK).h(BAR).center_y().clip_x().opacity(if gone { 0.0 } else { 1.0 }).motion(QUICK)
         .role("tab").label(n.title()).focusable(true).on_key(|s: &mut App, e, tx| s.tab_key(e, tx)).on_press(move |s: &mut App, tx: &mut Tx| s.select(id, tx)).on_double_press(move |s: &mut App, tx: &mut Tx| s.rename_start(id, tx))
@@ -181,8 +183,8 @@ fn comparison(s: &App, l: &Look) -> El {
         .child(l.icon(&ic::UP, "Previous change", "Shift+F7", false, |s, tx| { s.diff.next_hunk(false, tx); }).key("d-up")).child(l.icon(&ic::DOWN, "Next change", "F7", false, |s, tx| { s.diff.next_hunk(true, tx); }).key("d-down"))
         .child(l.icon(&ic::COPY, "Copy as a patch", "", false, |s, tx| if let Some(f) = s.diff.files().first() { tx.copy(f.patch()); s.say("Patch copied", Some(tx)) }).key("d-copy"))
         .child(l.icon(&ic::CLOSE, "Close", "Esc", false, |s, tx| { s.compare = None; s.focus_editor(tx) }).key("d-close"));
-    let view = DiffView::new(|s: &App| &s.diff, |s: &mut App| &mut s.diff).key("diff").sticky_headers(false).header_height(1.0).file_header(|_: &App, _, _| el()).focusable(true).build(s, &l.k);
-    col().key("compare").grow(1.0).w_full().min_h(0.0).transition(Transition::opacity()).child(bar).child(col().grow(1.0).w_full().min_h(0.0).pb(6.0).child(view.grow(1.0).w_full().min_h(0.0)))
+    let view = DiffView::new(|s: &App| &s.diff, |s: &mut App| &mut s.diff).key("diff").sticky_headers(false).header_height(1.0).syntax_theme(l.syn).file_header(|_: &App, _, _| el()).focusable(true).build(s, &l.k);
+    col().key("compare").grow(1.0).w_full().min_h(0.0).transition(Transition::opacity()).child(bar).child(col().grow(1.0).w_full().min_h(0.0).px(1.0).pb(PAGE).child(view.grow(1.0).w_full().min_h(0.0)))
 }
 fn editor(s: &App, n: &Note, l: &Look) -> El {
     let id = n.meta.id;
@@ -226,7 +228,7 @@ fn find_box(s: &App, cx: &mut Cx<App>, l: &Look) -> El {
     let count = if f.q.text.is_empty() { String::new() } else if f.hits.is_empty() { "No matches".into() } else { match at { Some(i) => format!("{} of {}", i + 1, f.hits.len()), None => format!("{} found", f.hits.len()) } };
     let tabs = SegmentedControl::new(&["Find", "Replace"], Some(f.replace as usize)).key("find-mode").label("Find or replace").on_pick(|s: &mut App, i, tx: &mut Tx| { s.find.replace = i == 1; tx.focus("find-q", false) }).build(&l.k);
     let (w, h) = (cx.window_width(), cx.window_height());
-    let mut b = col().key("find").pin(None, Some(BAR + 12.0), Some(if w < 448.0 { 8.0 } else { 24.0 }), None).w(400f32.min(w - 16.0)).max_h(h - BAR - 56.0).padding(12.0).gap(10.0).radius(12.0).fill(l.raised).border(1.0, l.line).shadow(10.0, 36.0, Color::BLACK.alpha(0.3)).hit()
+    let mut b = col().key("find").pin(None, Some(BAR + FLOAT), Some(if w < 448.0 { FRAME } else { FRAME + FLOAT }), None).w(400f32.min(w - 16.0)).max_h(h - BAR - 56.0).padding(12.0).gap(10.0).radius(12.0).fill(l.raised).border(1.0, l.line).shadow(10.0, 36.0, Color::BLACK.alpha(0.3)).hit()
         .role("dialog").label("Find and replace").transition(Transition::offset(0.0, -10.0))
         .child(row().w_full().center_y().child(tabs).child(el().grow(1.0)).child(l.icon(&ic::CLOSE, "Close", "Esc", false, |s, tx| s.close_find(tx)).key("f-close")))
         .child(field(l, &f.q, "find-q", "Find in this note", |s| &mut s.find.q, |s, tx| s.find_step(false, tx), |s, _| s.refresh()).w_full());
@@ -282,7 +284,7 @@ fn status(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
     let plural = |n: usize, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
     let count = if a == b { format!("{}, {}", plural(s.counts.words, "word"), plural(s.counts.chars, "character")) }
         else { let t = &d.text[a..b]; format!("{}, {} selected", plural(t::count_words(t), "word"), plural(t.chars().count(), "character")) };
-    let mut r = row().key("status").w_full().h(28.0).px(14.0).gap(16.0).center_y().fill(l.panel)
+    let mut r = row().key("status").w_full().h(28.0).px(FRAME + 12.0).gap(16.0).center_y().fill(l.panel)
         .child(l.note(format!("Ln {}, Col {column}", line + 1))).child(l.note(count).truncate().min_w(0.0)).child(el().grow(1.0))
         .child(language(s, l, layer));
     if n.meta.path.is_some() { r = r.child(l.note(n.enc.label())).child(l.note(if n.crlf { "CRLF" } else { "LF" })); }
@@ -297,10 +299,10 @@ fn ago(t: u64) -> String {
 }
 fn panel(s: &App, cx: &mut Cx<App>, l: &Look) -> El {
     let (w, h) = (cx.window_width(), cx.window_height());
-    let card = col().key("card").pin(None, Some(BAR + 4.0), Some(8.0), None).w(400f32.min(w - 16.0)).max_h(h - BAR - 44.0).radius(10.0).fill(l.raised).border(1.0, l.line).shadow(8.0, 28.0, Color::BLACK.alpha(0.28)).hit()
+    let card = col().key("card").w(400f32.min(w - 16.0)).max_h(h - BAR - 56.0).radius(12.0).fill(l.raised).border(1.0, l.line).shadow(8.0, 28.0, Color::BLACK.alpha(0.28)).hit()
         .transition(Transition::offset(0.0, -6.0));
     let card = history(s, card, l);
-    el().key("panel").absolute(0.0, BAR).w_full().h(h - BAR).child(el().key("away").absolute(0.0, 0.0).w_full().h_full().on_press(move |s: &mut App, tx: &mut Tx| if s.panel == Some(Panel::History) { s.toggle_panel(Panel::History, tx) })).child(card.pin(None, Some(4.0), Some(8.0), None))
+    el().key("panel").absolute(0.0, BAR).w_full().h(h - BAR).child(el().key("away").absolute(0.0, 0.0).w_full().h_full().on_press(move |s: &mut App, tx: &mut Tx| if s.panel == Some(Panel::History) { s.toggle_panel(Panel::History, tx) })).child(card.pin(None, Some(FLOAT), Some(if w < 448.0 { FRAME } else { FRAME + FLOAT }), None))
 }
 fn history(s: &App, card: El, l: &Look) -> El {
     let mut list = col().key("hits").w_full().px(6.0).pb(6.0).min_h(0.0).shrink().scroll(ScrollSpec::default());
@@ -343,9 +345,9 @@ fn settings(s: &App, cx: &mut Cx<App>, l: &Look, layer: &mut Vec<El>) {
         .child(row().gap(8.0).child(words(l, "New theme (JSON)", "new-theme", move |s, tx| s.new_theme(dark, windows, tx))).child(words(l, "Open themes folder", "themes", |s, tx| { let d = s.themes_dir(); let _ = std::fs::create_dir_all(&d); if tx.reveal_path(&d).is_err() { s.say("Couldn't open the folder", Some(tx)) } })))
         .child(l.note("Accent")).child(accent(s, windows, dark, l))
         .child(l.note("Font")).child(font(s, l))
-        .child(switch("Word wrap", s.set.wrap, |s| s.set.wrap ^= true)).child(switch("Line numbers", s.set.numbers, |s| s.set.numbers ^= true)).child(switch("Check spelling", s.set.spell, |s| s.set.spell ^= true))
-        .child(row().gap(8.0).child(words(l, "Keyboard shortcuts", "keys", |s, tx| s.toggle_panel(Panel::Keys, tx))));
-    Dialog::new("settings-box", "Settings").open(true).width(428f32.min(w - 24.0)).height(620f32.min(h - 24.0)).close_label("Close settings (Esc)").body_padded(true).body_scrollable(true).body_scroll_edge_fade(16.0).child(body)
+        .child(switch("Word wrap", s.set.wrap, |s| s.set.wrap ^= true)).child(switch("Line numbers", s.set.numbers, |s| s.set.numbers ^= true)).child(switch("Check spelling", s.set.spell, |s| s.set.spell ^= true));
+    let foot = row().gap(8.0).child(words(l, "Keyboard shortcuts", "keys", |s, tx| s.toggle_panel(Panel::Keys, tx))).child(words(l, "About tPad", "about", |s, tx| s.toggle_panel(Panel::About, tx)));
+    Dialog::new("settings-box", "Settings").open(true).width(428f32.min(w - 24.0)).height(620f32.min(h - 24.0)).close_label("Close settings (Esc)").body_padded(true).body_scrollable(true).body_scroll_edge_fade(16.0).child(body).footer(foot)
         .on_close_tx(|s: &mut App, tx| if s.panel == Some(Panel::Settings) { s.toggle_panel(Panel::Settings, tx) }).build(&l.k, layer);
 }
 
@@ -381,6 +383,24 @@ fn accent(s: &App, windows: [u8; 3], dark: bool, l: &Look) -> El {
     });
     let take = |s: &mut App, tx: &mut Tx| if let Some(h) = crate::themes::hex(&s.accent_q.text) { s.set.accent = crate::themes::show(h); s.mark_settings(tx) };
     row_of.child(field(l, &s.accent_q, "accent-q", "#hex", |s| &mut s.accent_q, take, take).w(84.0))
+}
+const HOME: &str = "https://github.com/TriptoAfsin/tPad";
+/// The icon, drawn by `scripts/icon.py`.
+fn mark() -> &'static rune::Pixels {
+    static MARK: std::sync::OnceLock<rune::Pixels> = std::sync::OnceLock::new();
+    MARK.get_or_init(|| rune::Pixels::from_rgba(128, 128, include_bytes!("../../assets/tpad-128.rgba").to_vec()))
+}
+fn about(cx: &mut Cx<App>, l: &Look, layer: &mut Vec<El>) {
+    fn visit(s: &mut App, page: &str, tx: &mut Tx) { if tx.open_url(&format!("{HOME}{page}")).is_err() { s.say("Couldn't open your browser", Some(tx)) } }
+    let body = col().key("about").w_full().items_center().gap(4.0).pb(8.0)
+        .child(el().key("mark").size(64.0, 64.0).pixels(mark()))
+        .child(text("tPad").font(rune::TextStyle { size: 22.0, weight: 600.0, line_height: 28.0, ..l.k.ty.body }).color(l.text).pt(8.0))
+        .child(l.note(concat!("Version ", env!("CARGO_PKG_VERSION"))))
+        .child(l.label("A fast notepad where a new tab is a new note.").pt(8.0))
+        .child(l.note("Built with Rust and Rune. Free under the MIT licence."))
+        .child(row().gap(8.0).pt(14.0).child(words(l, "Source code", "source", |s, tx| visit(s, "", tx))).child(words(l, "Report a problem", "report", |s, tx| visit(s, "/issues", tx))).child(words(l, "Licence", "licence", |s, tx| visit(s, "/blob/main/LICENSE", tx))));
+    Dialog::new("about-box", "About tPad").open(true).width(400f32.min(cx.window_width() - 24.0)).height(284f32.min(cx.window_height() - 24.0)).close_label("Close (Esc)").body_padded(true).child(body)
+        .on_close_tx(|s: &mut App, tx| if s.panel == Some(Panel::About) { s.toggle_panel(Panel::About, tx) }).build(&l.k, layer);
 }
 fn shortcuts(cx: &mut Cx<App>, l: &Look, layer: &mut Vec<El>) {
     let mut body = col().key("keys").w_full().gap(4.0);

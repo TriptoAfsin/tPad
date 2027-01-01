@@ -11,6 +11,9 @@ rune-kit = { git = "https://github.com/anomalyco/rune", rev = "c0723adc026615270
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
+[build-dependencies]
+winresource = { version = "0.1", default-features = false }
+
 [features]
 # `--snap` pictures of each state. Left out of the program people run.
 snap = ["rune/devtools", "rune/png"]

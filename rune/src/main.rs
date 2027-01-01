@@ -23,6 +23,7 @@ fn main() {
             ("history", |s| { s.show_history(); s.query = rune::TextEdit::new("region"); s.search() }),
             ("settings", |s| s.panel = Some(app::Panel::Settings)),
             ("keys", |s| s.panel = Some(app::Panel::Keys)),
+            ("about", |s| s.panel = Some(app::Panel::About)),
             ("split", |s| { let b = s.notes[2].meta.id; s.set.beside = Some(b); s.load_all() }),
             ("diff", |s| {
                 let old = "service: web\nregion: ap-southeast-1\nreplicas: 2\n# scale later\nenv:\n  - LOG=debug\n  - PORT=80\n";
@@ -37,6 +38,7 @@ fn main() {
         ],
         ..AppSpec::new("tPad", (960.0, 640.0), app::open, ui::view)
     };
+    rune::set_app_icon_resource(1);
     let mut app = rune::App::new(spec).titlebar(Titlebar::new(ui::BAR))
         // Drawn on the processor: as quick as the graphics card here, for a third of the memory.
         .cpu_first(CpuFirst::Only)

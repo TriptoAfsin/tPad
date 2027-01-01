@@ -33,7 +33,7 @@ pub enum MenuKind { Editor, Tab(u64), Language }
 pub struct Spelling { pub range: Range<usize>, pub word: String, pub fixes: Vec<String> }
 pub struct OpenMenu { pub at: (f32, f32), pub kind: MenuKind, pub sub: Option<&'static str>, pub link: Option<String>, pub spelling: Option<Spelling> }
 #[derive(Clone, Copy, PartialEq)]
-pub enum Panel { History, Settings, Keys }
+pub enum Panel { History, Settings, Keys, About }
 #[derive(Clone, Copy, PartialEq)]
 pub enum Fix { Reload, KeepMine }
 pub struct Notice { pub text: String, pub fixes: Vec<(&'static str, Fix)>, pub until: Option<f64> }
