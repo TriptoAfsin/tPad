@@ -119,7 +119,13 @@ fn tab(s: &App, n: &Note, w: f32, l: &Look) -> El {
     row().key(format!("tab-{id}")).animated_width(if gone { 0.0 } else { w }, QUICK).h(BAR).center_y().clip_x().opacity(if gone { 0.0 } else { 1.0 }).motion(QUICK)
         .role("tab").label(n.title()).focusable(true).on_key(|s: &mut App, e, tx| s.tab_key(e, tx)).on_press(move |s: &mut App, tx: &mut Tx| s.select(id, tx)).on_double_press(move |s: &mut App, tx: &mut Tx| s.rename_start(id, tx))
         .on_middle_press(move |s: &mut App, tx: &mut Tx| s.close(id, tx)).on_secondary_press(move |s: &mut App, p: PointerPress, _| s.open_menu((p.x, p.y), MenuKind::Tab(id)))
-        .child(face)
+        .on_hover_change(move |s: &mut App, on, _| if on { s.over = Some(id) } else if s.over == Some(id) { s.over = None })
+        .child(face).child(el().key("sep").w(1.0).h(16.0).ml(2.5).radius(0.5).fill(l.muted.alpha(0.45)).opacity(if separated(s, id) { 1.0 } else { 0.0 }).motion(QUICK))
+}
+/// A line after this tab, as in a browser. None beside the active tab or the one under the pointer: their own shape separates them.
+pub fn separated(s: &App, id: u64) -> bool {
+    let row: Vec<u64> = s.live().map(|n| n.meta.id).collect();
+    row.iter().position(|x| *x == id).is_some_and(|i| [Some(&id), row.get(i + 1)].into_iter().flatten().all(|x| *x != s.active && Some(*x) != s.over))
 }
 fn shelf(s: &App, l: &Look) -> El {
     let on = s.set.shelf;

@@ -32,7 +32,7 @@ Interface: Segoe UI Variable. Page: the chosen font, Cascadia Mono 14 to start w
 | | |
 |---|---|
 | Title bar | 40 |
-| Tab, shelf row | 34 and 32 high, 7 corners. Tabs share one width, 124 at least |
+| Tab, shelf row | 34 and 32 high, 7 corners. Tabs share one width, 124 at least. A 16-high line separates them, except beside the active tab and the one under the pointer |
 | Icon button | 28, with a 16-point icon drawn at 1.4 |
 | Dialog | 12 corners, 1-point border, 428 wide at most, 12 from the window's edge at least |
 | Shelf | 232 |

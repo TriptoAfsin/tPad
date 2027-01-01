@@ -50,6 +50,8 @@ pub struct App {
     next: u64,
     pub set: Settings,
     pub themes: Vec<Theme>,
+    /// The tab under the pointer.
+    pub over: Option<u64>,
     pub menu: Option<OpenMenu>,
     pub panel: Option<Panel>,
     pub goto: Option<TextEdit>, pub rename: Option<(u64, TextEdit)>,
@@ -85,7 +87,7 @@ impl App {
     pub fn new(store: Store, open_first: Vec<PathBuf>) -> Self {
         let ix = store.load();
         let mut a = App {
-            themes: themes::all(&store.dir.join("themes")).0,
+            themes: themes::all(&store.dir.join("themes")).0, over: None,
             store, notes: vec![], closed: vec![], active: ix.active, next: ix.next, set: ix.settings,
             menu: None, panel: None, goto: None, rename: None, notice: None, find: Find::default(), query: TextEdit::new(""), texts: HashMap::new(), hits: vec![],
             clear_armed: false, fonts: vec![], font_list: false, font_q: TextEdit::new(""), accent_q: TextEdit::new(""), counts: Counts::default(), unspelled: HashMap::new(), compare: None, diff: DiffState::default(), column: false, counted: None, dirty: HashSet::new(), since: None, due: 0.0, writer: None,

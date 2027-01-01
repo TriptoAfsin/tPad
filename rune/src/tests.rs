@@ -326,3 +326,17 @@ fn body(rt: &Runtime<App>) -> String { rt.state.cur().doc.text.to_string() }
     rt.state.finish();
     std::fs::remove_dir_all(&d).unwrap();
 }
+#[test] fn lines_separate_quiet_tabs() {
+    let d = dir("sep");
+    let mut rt = start(&d, vec![]);
+    for _ in 0..4 { press(&mut rt, Key::Command('t'), ctrl()); typed(&mut rt, "x"); }
+    run(&mut rt, 20);
+    let ids: Vec<u64> = rt.state.live().map(|n| n.meta.id).collect();
+    rt.state.active = ids[1];
+    let lines = |s: &App| ids.iter().map(|id| ui::separated(s, *id)).collect::<Vec<_>>();
+    assert_eq!(lines(&rt.state)[..4], [false, false, true, true]);
+    rt.state.over = Some(ids[3]);
+    assert_eq!(lines(&rt.state)[..4], [false, false, false, false]);
+    rt.state.finish();
+    std::fs::remove_dir_all(&d).unwrap();
+}
