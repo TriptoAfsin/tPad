@@ -121,13 +121,17 @@ Plugins, LSP, terminal, git, file tree, sync, AI.
 
 Both builds are release builds on the same PC, run in turn.
 
-| Measure | Target | To beat |
-|---|---|---|
-| Launch to note text on screen, 20 notes | 100 ms | Notepad window ~230 ms, Notepad++ ~263 ms |
-| Working set, 20 notes | 60 MB | Notepad 146 MB, Notepad++ 67 MB |
-| Idle CPU | 0 % | |
-| Open a 10 MB file | 500 ms | |
-| Typing, key to screen | 16 ms | |
-| Text lost when the process is killed 1 s after typing | none | |
-| Program size | 10 MB | |
-| Features passing | all IDs above | |
+Measured 1 January 2027. tPad: nine launches each, the two builds in turn, after one warm-up. Winc and Notepad++: five
+launches. Middle value. Each app opened what it had: 20 notes for tPad, four files for Winc, its last session for Notepad++.
+
+| Measure | Target | Rust | Blood | Winc | Notepad++ |
+|---|---|---|---|---|---|
+| Launch to text on screen | 100 ms | **95 ms** | 111 ms | 129 ms | 525 ms |
+| Working set | 60 MB | 68 MB | **44 MB** | 54 MB | 69 MB |
+| Program size | 10 MB | 27 MB | **1.1 MB** | 25 MB | 8 MB |
+| Processor time while idle, over 4 s | 0 | 16 ms | **0 ms** | not measured | not measured |
+| Open a 9.8 MB file | 500 ms | 176 ms | not measured | not measured | not measured |
+| Exact text on disk when killed 1 s after typing | always | 12 of 12 | 12 of 12 | not measured | not measured |
+| Features | all IDs above | built, some still to be tried by hand | notes, files and find. The rest is open | not scored | not scored |
+
+Not like for like: the Blood build starts from NotepadBlood's finished editor, and it does less so far.

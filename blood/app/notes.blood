@@ -1,0 +1,194 @@
+namespace notepad
+
+// What makes a tab a note: it is stored as you type, closing it keeps it in the history, and nothing asks to save.
+
+fn doc_head(s: str) -> str { s[0..std.text.floor_char_boundary(s, std.num.min(s.len(), 4000u64))].clone() }
+
+fn EngineSession.new_id(mut es: EngineSession) -> u64 {
+    let id = es.next_id
+    es.next_id += 1
+    id
+}
+
+/// Title and language follow the text, unless the user chose them.
+fn EngineTab.describe(mut t: EngineTab, text: str) {
+    t.meta.title = first_line(text)
+    if t.path.is_empty() && !t.meta.lang_set { t.meta.lang = guess_lang(doc_head(text)) }
+    let lang = if t.meta.lang is .Some(l) { lang_engine(l) } else { engine.Language.from_path(t.path) }
+    if t.syntax.language() != lang { t.syntax.set_language(lang) }
+}
+
+/// A tab for a stored note. Its text is read when it is first shown.
+fn stored_tab(move m: Meta) -> EngineTab {
+    let t = engine_tab_from_doc(Document { path: (m.path ?? "").clone(), encoding: m.encoding.clone(), eol: m.eol.clone(), fingerprint: m.disk })
+    t.dirty = m.dirty
+    t.loaded = false
+    t.meta = move m
+    t
+}
+
+fn session_from_index(move ix: Index, dir: str) -> EngineSession {
+    let es = engine_session_from_restored(Session {})
+    let _ = es.tabs.try_remove(0)
+    es.dir = dir.clone()
+    es.next_id = ix.next
+    es.wrap = ix.settings.wrap
+    es.theme = match ix.settings.mode { "Light" => 0u64, "Dark" => 1u64, _ => 7u64 }
+    es.zoom = std.num.clamp((ix.settings.zoom * 100.0 + 0.5).to_u64(), 50u64, 300u64)
+    for m in move ix.notes {
+        if m.closed.is_some() { es.closed.push(move m); continue }
+        if m.id == ix.active { es.active = es.tabs.len() }
+        es.tabs.push(stored_tab(move m))
+    }
+    es.settings = move ix.settings
+    es
+}
+
+/// Read a stored note into its tab. A file without unsaved edits is read from where it lives.
+fn load_note(mut es: EngineSession, i: u64) needs { std.sys.Fs, native.Legacy } {
+    if es.tabs[i].loaded { return }
+    let m = es.tabs[i].meta.clone()
+    let clean: Option<Document> = if es.tabs[i].path.is_empty() || m.dirty { .None } else { try read_file(es.tabs[i].path) }
+    let t = if move clean is .Some(doc) { engine_tab_from_doc(move doc) } else {
+        let file = note_file(es.dir, m.id)
+        let exists = (try std.sys.Fs.exists(file)).ok() ?? true
+        let text: Option<str> = if exists { try std.sys.Fs.read_text(file) } else { .Some("") }
+        // Never write over a note that couldn't be read: this tab becomes a new note and the file stays.
+        if text.is_none() { m.id = es.new_id() }
+        engine_tab_from_doc(Document { path: (m.path ?? "").clone(), text: text ?? "", dirty: m.path.is_some(), encoding: m.encoding.clone(), eol: m.eol.clone(), fingerprint: m.disk })
+    }
+    let enabled = es.tabs[i].syntax.is_enabled()
+    t.meta = move m
+    t.saved_rev = t.ed.revision()
+    let text = t.ed.committed_text()
+    t.describe(text)
+    t.syntax.set_enabled(enabled)
+    let _ = try t.ed.set_caret(std.text.floor_char_boundary(text, std.num.min(t.meta.caret, text.len())))
+    es.tabs[i] = move t
+}
+
+fn write_note(dir: str, id: u64, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$dir\\notes")?
+    std.sys.Fs.write_atomic(note_file(dir, id), text)?
+}
+
+/// Bring `meta` up to date with the tab, and store the text if it changed.
+fn store_note(mut t: EngineTab, dir: str) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    if !t.loaded { return }
+    t.meta.path = if t.path.is_empty() { .None } else { .Some(t.path.clone()) }
+    t.meta.dirty = t.dirty && !t.path.is_empty()
+    t.meta.disk = t.fingerprint
+    t.meta.encoding = t.encoding.clone()
+    t.meta.eol = t.eol.clone()
+    t.meta.caret = t.ed.primary_selection().head
+    if t.saved_rev == t.ed.revision() { return }
+    let text = t.ed.committed_text()
+    t.describe(text)
+    t.meta.edited = now_seconds()
+    if t.private { return }
+    write_note(dir, t.meta.id, text)?
+    t.saved_rev = t.ed.revision()
+}
+
+fn store_all(mut es: EngineSession) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let ix = Index { next: es.next_id }
+    for i in 0u64..es.tabs.len() {
+        store_note(mut es.tabs[i], es.dir)?
+        if es.tabs[i].private { continue }
+        ix.notes.push(es.tabs[i].meta.clone())
+        if i == es.active { ix.active = es.tabs[i].meta.id }
+    }
+    for m in es.closed { ix.notes.push(m.clone()) }
+    es.settings.mode = match es.theme { 0u64 => "Light", 1u64 => "Dark", _ => "System" }
+    es.settings.wrap = es.wrap
+    es.settings.zoom = es.zoom.to_f64() / 100.0
+    ix.settings = es.settings.clone()
+    std.sys.Fs.make_dir_all(es.dir)?
+    save_index(es.dir, std.json.encode(ix))?
+}
+
+/// Close the active tab into the history. An empty note is dropped, and a private one is forgotten.
+fn close_note(mut es: EngineSession) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let i = es.active
+    let empty = es.tabs[i].loaded && es.tabs[i].path.is_empty() && es.tabs[i].ed.committed_text().is_empty()
+    if !empty { store_note(mut es.tabs[i], es.dir)? }
+    let .Some(tab) = es.tabs.try_remove(i) else { return }
+    if es.active >= es.tabs.len() && es.active > 0u64 { es.active -= 1u64 }
+    if tab.private { return }
+    if empty {
+        let _ = try std.sys.Fs.remove(note_file(es.dir, tab.meta.id))
+        return
+    }
+    let m = tab.meta.clone()
+    m.closed = .Some(now_seconds())
+    es.closed.push(move m)
+}
+
+fn test_session(dir: str) -> EngineSession needs { std.sys.Fs } { session_from_index(load_index(dir), dir) }
+fn test_note(mut es: EngineSession, text: str) {
+    let t = engine_tab_from_doc(Document { text: text.clone() })
+    t.meta.id = es.new_id()
+    es.active = es.tabs.len()
+    es.tabs.push(move t)
+}
+
+test "notes come back after a restart, open or closed" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, native.Legacy } {
+        let es = test_session("p")
+        test_note(mut es, "first note\nbody")
+        test_note(mut es, "{\"a\": 1}")
+        test_note(mut es, "closed one")
+        close_note(mut es)?
+        store_all(mut es)?
+
+        let back = test_session("p")
+        assert back.tabs.len() == 2 && back.closed.len() == 1
+        assert back.closed[0].title == "closed one"
+        assert !back.tabs[0].loaded
+        load_note(mut back, 0)
+        load_note(mut back, 1)
+        assert back.tabs[0].ed.committed_text() == "first note\nbody"
+        assert back.tabs[0].meta.label() == "first note"
+        assert (back.tabs[1].meta.lang ?? "") == "json"
+        assert back.next_id == es.next_id
+    }
+}
+test "saving leaves unopened notes alone" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, native.Legacy } {
+        let es = test_session("p")
+        test_note(mut es, "keep me")
+        store_all(mut es)?
+        let back = test_session("p")
+        store_all(mut back)?
+        assert std.sys.Fs.read_text("p\\notes\\1.txt")? == "keep me"
+    }
+}
+test "private and empty notes leave nothing on disk" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, native.Legacy } {
+        let es = test_session("p")
+        test_note(mut es, "secret")
+        es.tabs[0].private = true
+        test_note(mut es, "")
+        close_note(mut es)?
+        store_all(mut es)?
+        assert !std.sys.Fs.exists("p\\notes\\1.txt")? && !std.sys.Fs.exists("p\\notes\\2.txt")?
+        assert !std.sys.Fs.read_text("p\\index.json")?.contains("secret")
+        assert test_session("p").tabs.is_empty()
+    }
+}
+test "unsaved edits to a file survive a restart without touching the file" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, native.Legacy } {
+        std.sys.Fs.write_atomic("a.txt", "on disk")?
+        let es = test_session("p")
+        let t = engine_tab_from_doc(read_file("a.txt")?)
+        t.meta.id = es.new_id()
+        es.tabs.push(move t)
+        es.tabs[0].ed.insert_text("new ")?
+        es.tabs[0].refresh_dirty()
+        store_all(mut es)?
+        let back = test_session("p")
+        load_note(mut back, 0)
+        assert back.tabs[0].dirty && back.tabs[0].ed.committed_text() == "new on disk"
+        assert std.sys.Fs.read_text("a.txt")? == "on disk"
+    }
+}

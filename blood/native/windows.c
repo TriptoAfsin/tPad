@@ -26,7 +26,7 @@ static HWND last_focus;
 static wchar_t chosen[32768];
 static HDROP drop;
 static UINT drop_index;
-static const WCHAR frame_class[] = L"NotepadBlood.Frame";
+static const WCHAR frame_class[] = L"tPadBlood.Frame";
 
 #include "viewport.h"
 #define NP_HAS_VIEWPORT_ENGINE 1
@@ -616,7 +616,7 @@ void np_label(uint64_t index, const WCHAR *caption, size_t len, const WCHAR *inf
         if ((int)index != TabCtrl_GetCurSel(tabs)) return;
     } else if (!editor || edits[index] != editor) return;
     WCHAR title[512];
-    _snwprintf_s(title,ARRAYSIZE(title),_TRUNCATE,L"%ls  -  Notepad Blood",caption);
+    _snwprintf_s(title,ARRAYSIZE(title),_TRUNCATE,L"%ls - tPad",caption);
     SetWindowTextW(frame,title);
     // Encoding, line ending and zoom, separated by tabs.
     for (int i=0; i<ARRAYSIZE(chrome.info); i++) {
@@ -657,7 +657,7 @@ void np_replace(const WCHAR *text, size_t len) {
 int np_dialog(int mode, const WCHAR *text, size_t len) {
     if (hidden || !len) return IDCANCEL;
     UINT type = mode == 0 ? MB_ICONERROR : MB_ICONQUESTION|(mode == 1 ? MB_YESNO|MB_DEFBUTTON2 : MB_YESNOCANCEL);
-    return MessageBoxW(frame,text,L"Notepad Blood",type);
+    return MessageBoxW(frame,text,L"tPad",type);
 }
 uint64_t np_fullpath(const WCHAR *text, size_t len, WCHAR *buf, size_t capacity) {
     if (!len || !capacity || capacity > MAXDWORD) return 0;
@@ -769,7 +769,7 @@ static LRESULT CALLBACK frame_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 void np_schedule(void) {
-    if (!hidden && !SetTimer(frame,1,3000,NULL)) pending=91;
+    if (!hidden && !SetTimer(frame,1,400,NULL)) pending=91;
 }
 
 int np_next(void) {
@@ -851,7 +851,7 @@ int np_start(int hide) {
     hidden = (hide & 1) ? 1 : 0;
     instance = GetModuleHandleW(NULL);
     if (!hidden) {
-        session_lock = CreateMutexW(NULL,FALSE,mutex_name);
+        session_lock = CreateMutexW(NULL,FALSE,session_name());
         if (!session_lock || GetLastError()==ERROR_ALREADY_EXISTS) {
             HWND previous = FindWindowW(frame_class,NULL);
             if (previous) {
@@ -886,7 +886,7 @@ int np_start(int hide) {
         .hIcon=LoadImageW(instance,MAKEINTRESOURCEW(1),IMAGE_ICON,0,0,LR_DEFAULTSIZE|LR_SHARED) };
     if (!wc.hIcon) wc.hIcon = LoadIconW(NULL,IDI_APPLICATION);
     if (!RegisterClassW(&wc)) goto fail;
-    frame = CreateWindowExW(WS_EX_ACCEPTFILES,frame_class,L"Notepad Blood",
+    frame = CreateWindowExW(WS_EX_ACCEPTFILES,frame_class,L"tPad",
         WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,
         min(px(1040),GetSystemMetrics(SM_CXSCREEN)*9/10),min(px(740),GetSystemMetrics(SM_CYSCREEN)*9/10),
         NULL,NULL,instance,NULL);
@@ -923,7 +923,7 @@ int np_start(int hide) {
     layout();
     return 1;
 fail:
-    if (!hidden) MessageBoxW(NULL,L"Could not initialize the Windows editor.",L"Notepad Blood",MB_ICONERROR);
+    if (!hidden) MessageBoxW(NULL,L"Could not initialize the Windows editor.",L"tPad",MB_ICONERROR);
     np_finish();
     return 0;
 }

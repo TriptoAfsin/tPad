@@ -4,7 +4,7 @@ A very fast notepad for Windows. A new tab is a new note, everything is saved as
 
 ![tPad with tabs in the Light theme](docs/screens/tabs.png)
 
-**Status:** early. The Rust build below works and has no release yet, so you build it yourself.
+**Status:** early. The Rust build works and has no release yet, so you build it yourself.
 
 ## Why
 
@@ -78,9 +78,23 @@ They're plain text files in `%LOCALAPPDATA%\tPad`, and they are **not encrypted*
 
 ## The Blood build
 
-tPad is being built a second time in [Blood](https://blood-lang.org), to compare the two. `blood/` holds its engine, text
-tools, note store and highlighting. The window isn't connected to them yet, so **it doesn't run as tPad today**. It is
-based on NotepadBlood by culuagrok, under the MIT licence in `blood/LICENSE`.
+tPad is being built a second time in [Blood](https://blood-lang.org), to compare the two. It runs, and it keeps the main
+promise: a new tab is a note, it saves as you type, and closing it never asks. It is 1.1 MB and uses 44 MB of memory, and
+it starts about 16 ms later than the Rust build. Numbers for both are in the scorecard in [SPEC.md](SPEC.md).
+
+It still looks like NotepadBlood, the editor it is based on. History search, the ten themes, accent colours, the shelf,
+split, compare, spell check and the full right-click menu aren't there yet. Its notes are in `%LOCALAPPDATA%\tPad Blood`,
+apart from the Rust build's.
+
+With Blood 0.0.30 and LLVM installed:
+
+```powershell
+cd blood
+blood test
+blood build notepad.main --release -o build/tpad-blood.exe
+```
+
+Based on NotepadBlood by culuagrok, under the MIT licence in `blood/LICENSE`.
 
 ## Working on it
 

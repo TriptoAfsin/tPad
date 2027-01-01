@@ -65,10 +65,12 @@ static void preferences_init(void) {
     binding_count=0;
     pref_file[0]=0;
     if (hidden) return;
-    DWORD len=GetEnvironmentVariableW(L"LOCALAPPDATA",pref_file,ARRAYSIZE(pref_file));
+    DWORD len=GetEnvironmentVariableW(L"TPAD_HOME",pref_file,ARRAYSIZE(pref_file));
+    int home=len!=0;
+    if (!home) len=GetEnvironmentVariableW(L"LOCALAPPDATA",pref_file,ARRAYSIZE(pref_file));
     if (!len || len+40>=ARRAYSIZE(pref_file)) { pref_file[0]=0; }
     else {
-        wcscat_s(pref_file,ARRAYSIZE(pref_file),L"\\NotepadBlood\\preferences.ini");
+        wcscat_s(pref_file,ARRAYSIZE(pref_file),home ? L"\\preferences.ini" : L"\\tPad Blood\\preferences.ini");
         if (GetFileAttributesW(pref_file) != INVALID_FILE_ATTRIBUTES) {
             GetPrivateProfileStringW(L"Editor",L"Font",pref_defaults.face,prefs.face,LF_FACESIZE,pref_file);
             int pts=GetPrivateProfileIntW(L"Editor",L"Points",12,pref_file);
@@ -103,7 +105,7 @@ static int preferences_shortcut(MSG *msg) {
 }
 
 static void pref_warning(HWND dlg,const WCHAR *message) {
-    MessageBoxW(dlg,message,L"Notepad Blood",MB_OK|MB_ICONWARNING);
+    MessageBoxW(dlg,message,L"tPad",MB_OK|MB_ICONWARNING);
 }
 
 static int pref_write(const WCHAR *section,const WCHAR *key,const WCHAR *value) {

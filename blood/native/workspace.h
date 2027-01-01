@@ -2,7 +2,18 @@
 
 // One session owner. Resolve relative paths in the launching process and
 // deliver them through the same open-file event as Explorer drops.
-static const WCHAR mutex_name[] = L"Local\\NotepadBlood.Session";
+// Each notes folder has one owner. TPAD_HOME picks another folder.
+static const WCHAR *session_name(void) {
+    static WCHAR name[MAX_PATH+32]=L"Local\\tPadBlood.Session";
+    WCHAR home[MAX_PATH];
+    DWORD n=GetEnvironmentVariableW(L"TPAD_HOME",home,ARRAYSIZE(home));
+    if (n && n<ARRAYSIZE(home)) {
+        for (WCHAR *c=home; *c; c++) if (*c==L'\\') *c=L'/';
+        wcscat_s(name,ARRAYSIZE(name),L".");
+        wcscat_s(name,ARRAYSIZE(name),home);
+    }
+    return name;
+}
 typedef struct FileRequest {
     struct FileRequest *next;
     WCHAR path[];
@@ -46,7 +57,7 @@ static void forward_files(HWND previous) {
         DWORD_PTR accepted=0;
         if (!n || n>=ARRAYSIZE(chosen) ||
             !SendMessageTimeoutW(previous,WM_COPYDATA,0,(LPARAM)&data,SMTO_ABORTIFHUNG,5000,&accepted) || !accepted)
-            MessageBoxW(NULL,args[i],L"Could not open in Notepad Blood",MB_ICONWARNING);
+            MessageBoxW(NULL,args[i],L"Could not open in tPad",MB_ICONWARNING);
     }
     if (args) LocalFree(args);
 }

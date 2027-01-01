@@ -8,8 +8,8 @@ adding anything that reads files, opens links or talks to another program.
 
 | Path | What it is |
 |---|---|
-| `rune/` | The Rust build, on the [Rune](https://github.com/anomalyco/rune) UI framework. This is the one that runs |
-| `blood/` | The [Blood](https://blood-lang.org) build, based on NotepadBlood (MIT, see `blood/LICENSE`). In progress, see its state in `README.md` |
+| `rune/` | The Rust build, on the [Rune](https://github.com/anomalyco/rune) UI framework. The complete one |
+| `blood/` | The [Blood](https://blood-lang.org) build, based on NotepadBlood (MIT, see `blood/LICENSE`). Runs, with fewer features: see `README.md`. Notes are in `app/notes.blood` and `app/store.blood` |
 | `shared/themes.json` | The built-in themes, used by both builds |
 | `scripts/screens.py` | Draws every screen to `docs/screens` |
 

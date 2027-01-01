@@ -131,44 +131,18 @@ fn persist(s: Session, path: str) -> bool needs { native.Desktop, std.sys.Fs } {
 
 pub fn main() {
     provide { std.sys.Host, native.Desktop, native.ViewportHost, native.Legacy } {
-        let raw_args = std.os.args()
-        let use_engine = std.text.lower(std.sys.Env.var("NOTEPAD_BLOOD_ENGINE") ?? "") != "richedit"
         let files = Vec.new<str>()
-        for a in raw_args {
-            if a == "--engine" { use_engine = true }
-            else if a == "--richedit" { use_engine = false }
-            else { files.push(a.clone()) }
-        }
-
-        let root = std.sys.Env.var("LOCALAPPDATA") ?? "."
-        let profile_override = std.sys.Env.var("NOTEPAD_BLOOD_PROFILE") ?? ""
-        // Both backends read the established session, including pre-upgrade drafts.
-        let dir = if !profile_override.is_empty() {
-            profile_override
-        } else {
-            std.path.join(root, "NotepadBlood")
-        }
-        let path = std.path.join(dir, "session.json")
-
-        let start_mode = if use_engine { 2 } else { 0 }
-        if native.Desktop.start(start_mode) == 0 { return }
+        for a in std.os.args() { files.push(a.clone()) }
+        let home = std.sys.Env.var("TPAD_HOME") ?? ""
+        // Its own folder, so this build and the Rust one never write over each other's notes.
+        let dir = if home.is_empty() { std.path.join(std.sys.Env.var("LOCALAPPDATA") ?? ".", "tPad Blood") } else { home }
+        if native.Desktop.start(2) == 0 { return }
         defer native.Desktop.finish()
         if (try std.sys.Fs.make_dir_all(dir)).is_err() {
-            warn("Cannot create session directory $dir")
+            warn("Can't create the notes folder $dir")
             return
         }
-        let saved: Option<Session> = try restore(path)
-        if move saved is .Some(state) {
-            let s = move state
-            recover_windows(mut s, dir)
-            if use_engine {
-                let es = engine_session_from_restored(move s)
-                run_engine(mut es, path, files)
-            } else {
-                run(mut s, path, files)
-            }
-        } else {
-            warn("Cannot restore $path. Copy or rename it before restarting to protect your notes.")
-        }
+        let es = session_from_index(load_index(dir), dir)
+        run_engine(mut es, files)
     }
 }
