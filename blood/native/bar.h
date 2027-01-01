@@ -3,7 +3,7 @@
 // The page's scroll bar: a thin thumb at the right edge that widens under the pointer.
 // It counts in lines. Dragging it sends command 183, and Blood asks np_picked(4) for the line, in thousandths.
 enum { BarWide = 12 };
-static struct { HWND win; double top, all, rows; uint64_t want; int hot, held, grab, tracked; } bar;
+static struct { HWND win; double top, all, rows; uint64_t want; int hot, held, grab, tracked; float wide; } bar;
 
 static RECT bar_thumb(void) {
     RECT r;
@@ -11,9 +11,12 @@ static RECT bar_thumb(void) {
     double most = max(0.0,bar.all-1);
     if (most <= 0 || bar.all <= bar.rows) return (RECT){0};
     int track = r.bottom-px(4), high = max(px(32),(int)(track*bar.rows/(bar.all+bar.rows)));
-    int y = px(2)+(int)((track-high)*min(1.0,bar.top/most)), wide = px(bar.hot || bar.held ? 8 : 4);
+    int y = px(2)+(int)((track-high)*min(1.0,bar.top/most)), wide = px(4)+(int)((px(8)-px(4))*bar.wide+0.5f);
     return (RECT){r.right-px(2)-wide,y,r.right-px(2),y+high};
 }
+// The thumb widens and brightens under the pointer, and thins again after it.
+static int bar_moving(void) { return bar.win && bar.wide != (float)(bar.hot || bar.held); }
+static void bar_step(double ms) { if (bar_moving()) { ease(&bar.wide,(float)(bar.hot || bar.held),ms*(bar.hot ? 1.3 : 0.8)); InvalidateRect(bar.win,NULL,FALSE); } }
 static void bar_drag(int y) {
     RECT r, t = bar_thumb();
     GetClientRect(bar.win,&r);
@@ -37,7 +40,7 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             RECT t = bar_thumb();
             FillRect(cv.dc,&r,(HBRUSH)look_brush(cv.dc,hue(skin.text),hue(skin.bg)));
             GdiFlush();
-            if (!IsRectEmpty(&t)) draw_box(&cv,t,(t.right-t.left)/2.0f,hue(skin.muted),bar.held ? 0.8f : bar.hot ? 0.6f : 0.35f);
+            if (!IsRectEmpty(&t)) draw_box(&cv,t,(t.right-t.left)/2.0f,hue(skin.muted),bar.held ? 0.8f : 0.35f+0.25f*bar.wide);
             canvas_close(&cv,dc);
         }
         EndPaint(h,&ps);

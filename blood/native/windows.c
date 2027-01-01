@@ -754,12 +754,15 @@ int np_next(void) {
             drop = NULL;
         }
         if (hidden) return 0;
-        if (glide || chrome_moving() || sheet_moving()) {
+        if (glide || chrome_moving() || sheet_moving() || bar_moving() || find_moving()) {
             // Something moves: handle what is waiting, then draw one step for each refresh of the screen.
             if (!PeekMessageW(&msg,NULL,0,0,PM_REMOVE)) {
                 if (!look.vsync || look.vsync() < 0) Sleep(8);
                 double ms = now_ms()-chrome.at;
-                sheet_step(ms > 40 || ms <= 0 ? 8 : ms);
+                if (ms > 40 || ms <= 0) ms = 8;
+                sheet_step(ms);
+                bar_step(ms);
+                find_step(ms);
                 if (chrome_moving()) chrome_step();
                 chrome.at = now_ms();
                 if (glide) { np_vp_take_sync(engine_vp); return 96; }
@@ -890,7 +893,7 @@ int np_start(int hide) {
             np_vp_record_window_us(engine_vp, us);
         }
         np_vp_set_padding(engine_vp,20,6);
-        np_vp_set_smooth(engine_vp,!hidden);
+        np_vp_set_smooth(engine_vp,!hidden && look_moves());
         np_vp_set_speed_up(engine_vp,set.speed_up);
         np_vp_set_style(engine_vp, set.font, set.size*0.75f, (uint32_t)zoom, (uint32_t)dpi, theme, 1);
     }

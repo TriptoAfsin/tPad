@@ -5,7 +5,7 @@
 - **No network.** There is no HTTP client, telemetry, account or update check in the program. "Search Google" and "Open
   link" hand an address to your default browser, only when you choose them. Google then sees the text you searched for.
 - **Only `http`, `https` and `mailto` links open.** A note can't start a program with `file:` or another scheme.
-- **Runs as you.** It needs no administrator rights and installs no service.
+- **Runs as you.** It never needs administrator rights and installs no service. Only the installer asks for approval, to write to Program Files.
 - **Spelling is checked by Windows** on your PC.
 
 ## Where your text is

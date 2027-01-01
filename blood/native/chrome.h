@@ -8,7 +8,6 @@ enum { TabDirty=1, TabPinned=2, TabGhost=4, TabSaving=8 };
 enum { BarHigh=48, FrameGap=8, StatusHigh=28, ShelfWide=232, TabMin=124, TabMax=184, CaptionWide=46 };
 typedef struct { WCHAR title[128]; int flags; float grow; } TabFace;
 typedef struct { TabFace face; int at; } Ghost;
-typedef struct { int id; float v; } Fade;
 typedef struct { int id; RECT r; WCHAR label[72]; } Spot;
 typedef struct { unsigned id; WCHAR label[72]; } OldNote;
 
@@ -46,16 +45,7 @@ static RECT page_card(void) {
 }
 
 // Movement. Each value closes most of the distance to its goal in about 120 ms.
-static int ease(float *v, float to, double ms) {
-    if (*v == to) return 0;
-    *v += (to-*v)*(float)(1-exp(-ms/38.0));
-    if (fabsf(*v-to) < 0.004f) *v = to;
-    return 1;
-}
-static float fade_of(int id) {
-    for (int i=0; i<chrome.n_fade; i++) if (chrome.fades[i].id == id) return chrome.fades[i].v;
-    return 0;
-}
+static float fade_of(int id) { return fade_in(chrome.fades,chrome.n_fade,id); }
 static int tab_count_wide(void) { return max(1,count); }
 static RECT tab_room(void) {
     RECT r = client();
@@ -198,9 +188,8 @@ static int chrome_moving(void) {
     RECT r = client();
     if (chrome.shelf_at != (float)chrome.shelf || chrome.tab_wide != tab_goal() || chrome.n_ghost || chrome.scroll != chrome.scroll_to || chrome.list != chrome.list_to) return 1;
     for (int i=0; i<count; i++) if (faces[i].grow != 1) return 1;
-    for (int i=0; i<chrome.n_fade; i++) if (chrome.fades[i].v != (float)(chrome.fades[i].id == chrome.hot)) return 1;
     (void)r;
-    return 0;
+    return fade_moving(chrome.fades,chrome.n_fade,chrome.hot);
 }
 static void chrome_step(void) {
     double now = now_ms(), ms = now-chrome.at;
@@ -219,10 +208,7 @@ static void chrome_step(void) {
     chrome.list_to = max(0.0f,min(chrome.list_to,deep));
     ease(&chrome.scroll,chrome.scroll_to,ms);
     ease(&chrome.list,chrome.list_to,ms);
-    for (int i=chrome.n_fade-1; i>=0; i--) {
-        ease(&chrome.fades[i].v,(float)(chrome.fades[i].id == chrome.hot),ms*1.3);
-        if (chrome.fades[i].v == 0) chrome.fades[i] = chrome.fades[--chrome.n_fade];
-    }
+    fade_step(chrome.fades,&chrome.n_fade,chrome.hot,ms);
     if (side) layout();
     else chrome_place();
     chrome_redraw();
@@ -256,10 +242,7 @@ static void chrome_tip(int id) {
 static void chrome_hover(int id) {
     if (id == chrome.hot) return;
     chrome.hot = id;
-    if (id && !fade_of(id)) {
-        if (chrome.n_fade == ARRAYSIZE(chrome.fades)) chrome.fades[0] = chrome.fades[--chrome.n_fade];
-        chrome.fades[chrome.n_fade++] = (Fade){id,0.001f};
-    }
+    fade_start(chrome.fades,&chrome.n_fade,ARRAYSIZE(chrome.fades),id);
     chrome_tip(id);
 }
 

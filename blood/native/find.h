@@ -7,6 +7,8 @@ static struct {
     CHARRANGE *hits;
     int n, cap, more, stale, loading, note;
     HWND edit, tips, hot;
+    Fade fades[12];
+    int n_fade;
     LONG origin;
     WCHAR text[96];
 } find;
@@ -259,22 +261,24 @@ static void find_layout(int width) {
     InvalidateRect(search_window,NULL,TRUE);
 }
 
+static int find_lit(void) { return find.hot ? GetDlgCtrlID(find.hot) : 0; }
+static int find_moving(void) { return search_window && fade_moving(find.fades,find.n_fade,find_lit()); }
+static void find_step(double ms) {
+    if (!find_moving()) return;
+    for (int i=0; i<find.n_fade; i++) InvalidateRect(find_item(find.fades[i].id),NULL,FALSE);
+    fade_step(find.fades,&find.n_fade,find_lit(),ms);
+}
 static LRESULT CALLBACK find_child(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR data) {
     (void)data;
     if (msg == WM_NCDESTROY) RemoveWindowSubclass(h,find_child,id);
     if (msg == WM_SETFOCUS || msg == WM_KILLFOCUS) InvalidateRect(GetParent(h),NULL,FALSE);
     if (msg == WM_MOUSEMOVE && find.hot != h) {
-        HWND old = find.hot;
         TRACKMOUSEEVENT track = {sizeof track,TME_LEAVE,h,0};
         find.hot = h;
         TrackMouseEvent(&track);
-        if (old) InvalidateRect(old,NULL,FALSE);
-        InvalidateRect(h,NULL,FALSE);
+        fade_start(find.fades,&find.n_fade,ARRAYSIZE(find.fades),GetDlgCtrlID(h));
     }
-    if (msg == WM_MOUSELEAVE && find.hot == h) {
-        find.hot = NULL;
-        InvalidateRect(h,NULL,FALSE);
-    }
+    if (msg == WM_MOUSELEAVE && find.hot == h) find.hot = NULL;
     return DefSubclassProc(h,msg,wp,lp);
 }
 
@@ -422,15 +426,23 @@ static LRESULT CALLBACK find_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         WCHAR label[32];
         GetWindowTextW(d->hwndItem,label,ARRAYSIZE(label));
         int state = (d->itemState&ODS_SELECTED ? LookPressed : 0) | (d->itemState&ODS_FOCUS ? LookFocus : 0) |
-                    (find.hot == d->hwndItem ? LookHot : 0) | (find_on(d->CtlID) ? LookOn : 0);
-        HGDIOBJ old = SelectObject(d->hDC,look_font());
+                    (int)(100*fade_in(find.fades,find.n_fade,d->CtlID))<<LookWarm | (find_on(d->CtlID) ? LookOn : 0);
+        // Drawn aside and copied over in one go, so a fading button doesn't flicker.
+        RECT at = d->rcItem;
+        HDC to = d->hDC, dc = CreateCompatibleDC(to);
+        HBITMAP page = CreateCompatibleBitmap(to,at.right,at.bottom);
+        HGDIOBJ blank = SelectObject(dc,page), old = SelectObject(dc,look_font());
         // Toggles and Close show a box only when on or in use.
         int id = d->CtlID, glyph = id == IDCANCEL ? 0xE8BB : 0;
         if (id == FindWrap) wcscpy_s(label,ARRAYSIZE(label),L"\x2191\x2193");
         if (glyph || id == FindWrap || id == FindRegex || id == chx1 || id == chx2) state |= LookFlat;
-        look_button(d->hDC,d->rcItem,glyph ? L"" : label,state,DT_NOPREFIX);
-        if (glyph) look_glyph(d->hDC,d->rcItem,(WCHAR)glyph,10,c.ink);
-        SelectObject(d->hDC,old);
+        look_button(dc,at,glyph ? L"" : label,state,DT_NOPREFIX);
+        if (glyph) look_glyph(dc,at,(WCHAR)glyph,10,c.ink);
+        BitBlt(to,0,0,at.right,at.bottom,dc,0,0,SRCCOPY);
+        SelectObject(dc,old);
+        SelectObject(dc,blank);
+        DeleteObject(page);
+        DeleteDC(dc);
         return TRUE;
     }
     case WM_CTLCOLOREDIT: return look_brush((HDC)wp,c.ink,c.page);

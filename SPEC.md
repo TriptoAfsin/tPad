@@ -107,6 +107,7 @@ Convert never replaces text when the input is invalid. It says what is wrong and
 | L10 | Every action has a key or can be reached with keys alone. F1 lists the shortcuts |
 | L11 | The icon is a notepad with the "t" from tFiles. About shows it with the version and links to the source, the issue list and the licence |
 | L12 | Settings > File types adds tPad to "Open with" and to Windows' default apps for 7 kinds of file, each with its own icon, for this user only. It takes only its own entries out again |
+| L14 | Hover fades on tabs, the shelf, toolbar and status bar buttons, settings, history, find and the scroll bar. A setting's whole card switches it |
 | L13 | The page scrolls in step with the screen. Keep the wheel turning and each notch goes further, up to four times (a switch in Settings). The middle button scrolls: click and move, or hold and drag |
 | L5 | Motion never delays typing, lasts 200 ms at most, and is off when Windows has animations turned off |
 

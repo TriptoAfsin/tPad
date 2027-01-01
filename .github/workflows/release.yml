@@ -49,7 +49,8 @@ jobs:
         run: |
           $setup = (Get-Item out\*_setup.exe).FullName
           Start-Process $setup -Wait -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
-          $app = "$env:LOCALAPPDATA\Programs\tPad"
+          $app = "$env:ProgramFiles\tPad"
+          if (-not (Test-Path "$app\tpad.exe")) { throw "It did not install to $app" }
           $open = (Get-ItemProperty "HKCU:\Software\Classes\tPad.Text\shell\open\command").'(default)'
           if ($open -ne "`"$app\tpad.exe`" `"%1`"") { throw "File types point at: $open" }
           Start-Process "$app\unins000.exe" -Wait -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
@@ -88,7 +89,7 @@ jobs:
           ## Downloads
           | File | |
           |---|---|
-          | ``tPad_${version}_x64_setup.exe`` | Installs for you only. No administrator password. |
+          | ``tPad_${version}_x64_setup.exe`` | Installs to Program Files. Windows asks for your approval once. |
           | ``tPad_${version}_x64_portable.zip`` | Unzip and run. |
 
           Windows 10 (1809) or newer. The files aren't signed yet, so Windows may say it doesn't recognise the app: choose **More info**, then **Run anyway**. Check a download with ``gh attestation verify <file> --repo $env:GITHUB_REPOSITORY``.

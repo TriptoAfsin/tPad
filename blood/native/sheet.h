@@ -9,7 +9,8 @@ typedef struct { int id; RECT r; } SheetSpot;
 typedef struct { const WCHAR *title, *line, *when; int at, len; } SheetRow;
 static struct {
     HWND win, dim, field;
-    int hot, focus, n, n_rows, armed, high, loading, picked;
+    int hot, focus, n, n_rows, armed, high, loading, picked, n_fade;
+    Fade fades[16];
     unsigned closed;
     float scroll, scroll_to, y;
     SheetSpot spots[320];
@@ -58,6 +59,14 @@ static void np_folder(WCHAR *out) {
     if (slash) *slash = 0;
 }
 
+static void sheet_hover(int id) {
+    if (id == sheet.hot) return;
+    sheet.hot = id;
+    fade_start(sheet.fades,&sheet.n_fade,ARRAYSIZE(sheet.fades),id);
+    sheet_refresh();
+}
+static float sheet_warm(int id) { return fade_in(sheet.fades,sheet.n_fade,id); }
+static COLORREF warm(uint32_t rest, uint32_t lit, float f) { return mix(hue(lit),hue(rest),(int)(f*100)); }
 static int sheet_font(const WCHAR *s) { return text_width(FontSmall,s); }
 static void sheet_spot(Canvas *cv, int id, RECT r) {
     RECT seen;
@@ -69,14 +78,15 @@ static int sheet_button(Canvas *cv, int id, RECT in, const WCHAR *label) {
     int w = sheet_font(label)+px(22), y = (in.top+in.bottom)/2;
     RECT r = {in.right-w,y-px(14),in.right,y+px(14)};
     sheet_spot(cv,id,r);
-    draw_card(cv,r,7,hue(sheet.hot == id ? skin.hover : skin.raised),hue(skin.line));
+    float f = sheet_warm(id);
+    draw_card(cv,r,7,warm(skin.raised,skin.hover,f),warm(skin.line,skin.faint,f));
     draw_text(cv,FontSmall,r,label,hue(skin.text),DT_CENTER);
     return r.left-px(8);
 }
-static void sheet_switch(Canvas *cv, int id, RECT in, int on) {
+// The whole card turns the setting, so the switch is only a picture on it.
+static void sheet_switch(Canvas *cv, RECT in, int on) {
     int y = (in.top+in.bottom)/2;
     RECT r = {in.right-px(36),y-px(10),in.right,y+px(10)};
-    sheet_spot(cv,id,r);
     draw_box(cv,r,10,hue(on ? skin.accent : skin.faint),1);
     int x = on ? r.right-px(17) : r.left+px(3);
     draw_box(cv,(RECT){x,y-px(7),x+px(14),y+px(7)},7,hue(on ? skin.on_accent : skin.raised),1);
@@ -89,8 +99,9 @@ static void sheet_choice(Canvas *cv, RECT in, int id, const WCHAR *const *names,
     for (int i=0, x=box.left+px(3); i<n; x+=w[i++]) {
         RECT r = {x,box.top+px(3),x+w[i],box.bottom-px(3)};
         sheet_spot(cv,id+i,r);
-        if (i == on || sheet.hot == id+i) draw_box(cv,r,6,hue(i == on ? skin.raised : skin.hover),1);
-        draw_text(cv,FontSmall,r,names[i],hue(i == on ? skin.text : skin.muted),DT_CENTER);
+        float f = i == on ? 0 : sheet_warm(id+i);
+        if (i == on || f > 0) draw_box(cv,r,6,hue(i == on ? skin.raised : skin.hover),i == on ? 1 : f);
+        draw_text(cv,FontSmall,r,names[i],i == on ? hue(skin.text) : warm(skin.muted,skin.text,f),DT_CENTER);
     }
 }
 static int sheet_take(int points) { int y = (int)sheet.y; sheet.y += px(points); return y; }
@@ -100,7 +111,8 @@ static RECT sheet_card(Canvas *cv, int l, int r, int id, int icon, const WCHAR *
     int y = sheet_take(66);
     RECT box = {l,y,r,y+px(58)}, in = {l+px(16),y,r-px(16),y+px(58)};
     if (id) sheet_spot(cv,id,box);
-    draw_card(cv,box,12,hue(id && sheet.hot == id ? skin.hover : skin.panel),hue(skin.line));
+    float f = id ? sheet_warm(id) : 0;
+    draw_card(cv,box,12,warm(skin.panel,skin.hover,id >= SFound ? f : f*0.35f),warm(skin.line,skin.faint,f));
     draw_icon(cv,icon,(float)in.left,(box.top+box.bottom)/2.0f-8*unit(),16,hue(skin.muted));
     int x = in.left+px(30), right = in.right-px(keep);
     draw_text(cv,FontSmall,(RECT){x,y+px(10),right,y+px(29)},name,hue(skin.text),DT_LEFT);
@@ -123,7 +135,8 @@ static void sheet_themes(Canvas *cv, int l, int r, int dark) {
         sheet.y = (float)(y+high+gap);
         if (y > cv->clip.bottom || y+high < cv->clip.top) continue;
         sheet_spot(cv,SSkin+i,box);
-        draw_card(cv,box,12,hue(sheet.hot == SSkin+i ? skin.hover : skin.raised),hue(on ? skin.accent : skin.line));
+        float f = on ? 0 : sheet_warm(SSkin+i);
+        draw_card(cv,box,12,warm(skin.raised,skin.hover,f),on ? hue(skin.accent) : warm(skin.line,skin.faint,f));
         if (on) { RECT b = box; InflateRect(&b,-max(1,px(1)),-max(1,px(1))); draw_card(cv,b,11,hue(skin.raised),hue(skin.accent)); }
         // A small window wearing the theme.
         RECT win = {x+px(7),y+px(7),x+w-px(7),y+px(92)}, page = {win.left+px(5),win.top+px(17),win.right-px(5),win.bottom-px(5)};
@@ -154,7 +167,7 @@ static void sheet_look(Canvas *cv, int l, int r) {
         RECT dot = {x+px(3),y+px(5),x+px(23),y+px(25)};
         sheet_spot(cv,SAccent+i,(RECT){x,y+px(2),x+px(26),y+px(28)});
         if (!_wcsicmp(code,set.accent)) { RECT o = dot; InflateRect(&o,px(4),px(4)); draw_box(cv,o,14,hue(skin.text),1); InflateRect(&o,-px(2),-px(2)); draw_box(cv,o,12,hue(skin.raised),1); }
-        else if (sheet.hot == SAccent+i) { RECT o = dot; InflateRect(&o,px(3),px(3)); draw_box(cv,o,13,hue(skin.hover),1); }
+        else if (sheet_warm(SAccent+i) > 0) { RECT o = dot; InflateRect(&o,px(3),px(3)); draw_box(cv,o,13,hue(skin.hover),sheet_warm(SAccent+i)); }
         draw_box(cv,dot,10,hue(c),1);
     }
     int w = sheet_font(L"Other\x2026")+px(22);
@@ -179,11 +192,11 @@ static void sheet_editor(Canvas *cv, int l, int r) {
     draw_text(cv,FontSmall,(RECT){in.right-px(50),in.top,in.right,in.bottom},text,hue(skin.muted),DT_CENTER);
     sheet.y += px(14);
     sheet_heading(cv,l,r,L"Writing");
-    sheet_switch(cv,SWrap,sheet_card(cv,l,r,0,IcJoin,L"Word wrap",L"Long lines continue on the next row.",50),flags&1);
-    sheet_switch(cv,SNumbers,sheet_card(cv,l,r,0,IcSort,L"Line numbers",L"Shown beside each line.",50),set.numbers);
+    sheet_switch(cv,sheet_card(cv,l,r,SWrap,IcJoin,L"Word wrap",L"Long lines continue on the next row.",50),flags&1);
+    sheet_switch(cv,sheet_card(cv,l,r,SNumbers,IcSort,L"Line numbers",L"Shown beside each line.",50),set.numbers);
     sheet.y += px(14);
     sheet_heading(cv,l,r,L"Scrolling");
-    sheet_switch(cv,SSpeed,sheet_card(cv,l,r,0,IcSpeed,L"Speed up on long scrolls",L"Keep the wheel turning and each notch goes further, up to four times.",50),set.speed_up);
+    sheet_switch(cv,sheet_card(cv,l,r,SSpeed,IcSpeed,L"Speed up on long scrolls",L"Keep the wheel turning and each notch goes further, up to four times.",50),set.speed_up);
     sheet_card(cv,l,r,0,IcMouse,L"Middle button",L"Click it and move the mouse to scroll, or hold it and drag. Any click stops.",0);
 }
 static void sheet_notes(Canvas *cv, int l, int r) {
@@ -271,8 +284,8 @@ static void sheet_history(Canvas *cv, int l, int r) {
         RECT box = {l,y,r,y+px(*s->line ? 50 : 32)};
         if (box.top > cv->clip.bottom || box.bottom < cv->clip.top) continue;
         sheet_spot(cv,SRow+i,box);
-        if (sheet.hot == SRow+i) draw_box(cv,box,7,hue(skin.hover),1);
-        else if (sheet.focus == SRow+i) draw_box(cv,box,7,hue(skin.raised),1);
+        if (sheet.focus == SRow+i) draw_box(cv,box,7,hue(skin.raised),1);
+        if (sheet_warm(SRow+i) > 0) draw_box(cv,box,7,hue(skin.hover),sheet_warm(SRow+i));
         int w = sheet_font(s->when);
         draw_text(cv,FontSmall,(RECT){l+px(10),y+px(6),r-px(18)-w,y+px(26)},s->title,hue(skin.text),DT_LEFT);
         draw_text(cv,FontSmall,(RECT){r-px(10)-w,y+px(6),r-px(10),y+px(26)},s->when,hue(skin.muted),DT_LEFT);
@@ -309,9 +322,10 @@ static void sheet_paint(Canvas *cv) {
             int id = SPage+pages[i].page, on = pages[i].page == sheet_open && !searching;
             sheet_spot(cv,id,r);
             if (on) draw_card(cv,r,8,hue(skin.raised),hue(skin.line));
-            else if (sheet.hot == id) draw_box(cv,r,8,hue(skin.hover),1);
-            draw_icon(cv,pages[i].icon,(float)(r.left+px(10)),(r.top+r.bottom)/2.0f-8*unit(),16,hue(on ? skin.accent : skin.muted));
-            if (!slim) draw_text(cv,FontSmall,(RECT){r.left+px(36),r.top,r.right,r.bottom},pages[i].name,hue(on ? skin.text : skin.muted),DT_LEFT);
+            float f = on ? 0 : sheet_warm(id);
+            if (f > 0) draw_box(cv,r,8,hue(skin.hover),f);
+            draw_icon(cv,pages[i].icon,(float)(r.left+px(10)),(r.top+r.bottom)/2.0f-8*unit(),16,on ? hue(skin.accent) : warm(skin.muted,skin.text,f));
+            if (!slim) draw_text(cv,FontSmall,(RECT){r.left+px(36),r.top,r.right,r.bottom},pages[i].name,on ? hue(skin.text) : warm(skin.muted,skin.text,f),DT_LEFT);
         }
         const WCHAR *name = L"Search";
         for (int i=0; i<ARRAYSIZE(pages); i++) if (!searching && pages[i].page == sheet_open) name = pages[i].name;
@@ -319,8 +333,9 @@ static void sheet_paint(Canvas *cv) {
         draw_box(cv,(RECT){rail,head-max(1,px(1)),all.right,head},0,hue(skin.line),1);
         RECT x = {all.right-px(42),px(14),all.right-px(14),px(42)};
         sheet_spot(cv,SClose,x);
-        if (sheet.hot == SClose) draw_box(cv,x,7,hue(skin.hover),1);
-        draw_icon_in(cv,IcClose,x,16,hue(skin.muted));
+        float f = sheet_warm(SClose);
+        if (f > 0) draw_box(cv,x,7,hue(skin.hover),f);
+        draw_icon_in(cv,IcClose,x,16,warm(skin.muted,skin.text,f));
     } else draw_card(cv,(RECT){px(10),px(10),all.right-px(10),px(42)},8,hue(skin.bg),hue(skin.line));
     int foot = history && sheet.closed ? px(44) : 0;
     if (foot) {
@@ -485,10 +500,10 @@ static LRESULT CALLBACK sheet_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         TRACKMOUSEEVENT track = {sizeof track,TME_LEAVE,h,0};
         int id = sheet_hit(p);
         TrackMouseEvent(&track);
-        if (id != sheet.hot) { sheet.hot = id; sheet_refresh(); }
+        sheet_hover(id);
         return 0;
     }
-    case WM_MOUSELEAVE: if (sheet.hot) { sheet.hot = 0; sheet_refresh(); } return 0;
+    case WM_MOUSELEAVE: sheet_hover(0); return 0;
     case WM_LBUTTONDOWN: { int id = sheet_hit(p); sheet.focus = 0; if (id) sheet_click(id); return 0; }
     case WM_MOUSEWHEEL: sheet.scroll_to = max(0.0f,min((float)sheet.high,sheet.scroll_to-(float)GET_WHEEL_DELTA_WPARAM(wp)/WHEEL_DELTA*px(90))); return 0;
     case WM_CLOSE: sheet_close(); return 0;
@@ -516,7 +531,7 @@ static void sheet_show(int page) {
     }
     sheet_open = page;
     sheet.scroll = sheet.scroll_to = 0;
-    sheet.focus = sheet.armed = sheet.hot = 0;
+    sheet.focus = sheet.armed = sheet.hot = sheet.n_fade = 0;
     *sheet.query = 0;
     sheet.loading = 1;
     SetWindowTextW(sheet.field,L"");
@@ -529,8 +544,11 @@ static void sheet_show(int page) {
     chrome_redraw();
 }
 static void sheet_toggle(int page) { if (sheet_open == page || (page == SheetLook && sheet_open > SheetHistory)) sheet_close(); else { if ((sheet_open == SheetHistory) != (page == SheetHistory)) sheet_close(); sheet_show(page); } }
-static int sheet_moving(void) { return sheet.win && sheet.scroll != sheet.scroll_to; }
-static void sheet_step(double ms) { if (sheet.win && ease(&sheet.scroll,sheet.scroll_to,ms)) { if (fabsf(sheet.scroll-sheet.scroll_to) < 0.5f) sheet.scroll = sheet.scroll_to; sheet_refresh(); } }
+static int sheet_moving(void) { return sheet.win && (sheet.scroll != sheet.scroll_to || fade_moving(sheet.fades,sheet.n_fade,sheet.hot)); }
+static void sheet_step(double ms) {
+    if (sheet.win && fade_moving(sheet.fades,sheet.n_fade,sheet.hot)) { fade_step(sheet.fades,&sheet.n_fade,sheet.hot,ms); sheet_refresh(); }
+    if (sheet.win && ease(&sheet.scroll,sheet.scroll_to,ms)) { if (fabsf(sheet.scroll-sheet.scroll_to) < 0.5f) sheet.scroll = sheet.scroll_to; sheet_refresh(); }
+}
 // Keys while the panel is open. Nothing reaches the note behind it.
 static int sheet_translate(MSG *msg) {
     if (!sheet.win || (msg->hwnd != sheet.win && msg->hwnd != sheet.field)) return 0;

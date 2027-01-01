@@ -12,3 +12,5 @@ The first release.
 - Adds itself to "Open with" and Windows' default apps, with an icon for each kind of file.
 - Smooth scrolling in step with the screen, faster on long scrolls, and with the middle mouse button.
 - Word wrap and line numbers, each with its own switch.
+- Soft hover fades throughout, off when Windows has animations off.
+- The installer puts tPad in Program Files.

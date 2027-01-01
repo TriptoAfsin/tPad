@@ -116,20 +116,59 @@ static void look_glyph(HDC dc, RECT r, WCHAR glyph, int size, COLORREF ink) {
     SelectObject(dc,old);
 }
 
-enum { LookHot=1, LookPressed=2, LookFocus=4, LookDisabled=8, LookDefault=16, LookOn=32, LookFlat=64 };
+// Movement: one step of a value towards its goal, or all of it when Windows has animations off. Returns whether it moved.
+static int look_moves(void) {
+    BOOL moves = TRUE;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&moves,0);
+    return moves;
+}
+static int ease(float *v, float to, double ms) {
+    if (*v == to) return 0;
+    if (!look_moves()) { *v = to; return 1; }
+    *v += (to-*v)*(float)(1-exp(-ms/38.0));
+    if (fabsf(*v-to) < 0.004f) *v = to;
+    return 1;
+}
+typedef struct { int id; float v; } Fade;
+// What the pointer is on lights up over a few frames, and what it left fades out a little slower.
+static float fade_in(const Fade *f, int n, int id) {
+    for (int i=0; i<n; i++) if (f[i].id == id) return f[i].v;
+    return 0;
+}
+static void fade_start(Fade *f, int *n, int most, int id) {
+    for (int i=0; i<*n; i++) if (f[i].id == id) return;
+    if (!id) return;
+    if (*n == most) f[0] = f[--*n];
+    f[(*n)++] = (Fade){id,0.001f};
+}
+static int fade_moving(const Fade *f, int n, int hot) {
+    for (int i=0; i<n; i++) if (f[i].v != (float)(f[i].id == hot)) return 1;
+    return 0;
+}
+static void fade_step(Fade *f, int *n, int hot, double ms) {
+    for (int i=*n-1; i>=0; i--) {
+        ease(&f[i].v,(float)(f[i].id == hot),ms*(f[i].id == hot ? 1.3 : 0.8));
+        if (f[i].v == 0) f[i] = f[--*n];
+    }
+}
+
+// The bits above LookWarm say how far a button has lit up under the pointer, in percent.
+enum { LookWarm=8, LookHot=1, LookPressed=2, LookFocus=4, LookDisabled=8, LookDefault=16, LookOn=32, LookFlat=64 };
 static void look_button(HDC dc, RECT r, const WCHAR *label, int state, UINT format) {
     Colors c = colors();
-    COLORREF fill = mix(c.ink,c.strip,state&LookPressed ? 22 : state&LookHot ? 14 : 5);
+    int lit = state&(LookHot|LookPressed) ? 100 : (state>>LookWarm)&127;
+    state &= (1<<LookWarm)-1;
+    COLORREF fill = mix(c.ink,c.strip,state&LookPressed ? 22 : 5+9*lit/100);
     COLORREF edge = mix(c.ink,c.strip,24), text = c.ink;
     if (state & LookOn) {
-        fill = mix(c.accent,c.strip,state&LookHot ? 38 : 26);
+        fill = mix(c.accent,c.strip,26+12*lit/100);
         edge = text = c.accent;
     } else if ((state & LookDefault) && !(state & LookDisabled)) {
-        fill = mix(c.accent,c.ink,state&LookPressed ? 75 : state&LookHot ? 88 : 100);
+        fill = mix(c.accent,c.ink,state&LookPressed ? 75 : 100-12*lit/100);
         edge = fill;
         text = bright(fill) ? HEX(10161f) : HEX(ffffff);
     }
-    if ((state & LookFlat) && !(state & (LookHot|LookPressed|LookOn))) fill = edge = c.strip;
+    if ((state & LookFlat) && !(state & LookOn)) { fill = mix(fill,c.strip,lit); edge = mix(edge,c.strip,lit); }
     if (state & LookDisabled) text = mix(c.ink,c.strip,42);
     else if (state & LookFocus) edge = state&LookDefault ? c.ink : c.accent;
     look_fill(dc,r,c.strip);

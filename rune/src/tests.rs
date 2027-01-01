@@ -422,3 +422,15 @@ fn page(rt: &Runtime<App>) -> f64 { rt.scroll_offset_f64(&ui::page_key(rt.state.
     assert!(page(&rt) > from + 100.0, "the middle button moved it from {from} to {}", page(&rt));
     let _ = std::fs::remove_dir_all(&d);
 }
+
+#[test] fn a_whole_card_turns_its_setting_once() {
+    let d = dir("cards");
+    let mut rt = start(&d, vec![]);
+    rt.state.panel = Some(Panel::Editor); run(&mut rt, 40);
+    let on = rt.state.set.numbers;
+    rt.click("card-Line numbers"); run(&mut rt, 4);
+    assert_eq!(rt.state.set.numbers, !on, "the card turns it");
+    rt.click_by_role("switch", "Line numbers"); run(&mut rt, 4);
+    assert_eq!(rt.state.set.numbers, on, "the switch turns it once, not twice");
+    let _ = std::fs::remove_dir_all(&d);
+}

@@ -22,6 +22,10 @@ fn card(l: &Look, i: &'static Icon, name: &str, what: impl Into<String>, control
         .child(col().grow(1.0).min_w(0.0).gap(3.0).child(l.label(name)).child(l.note(what).wrap()));
     match control { Some(c) => r.child(c), None => r }
 }
+/// A setting that is on or off. The whole card turns it, so the whole card lights under the pointer.
+fn toggle(l: &Look, i: &'static Icon, name: &'static str, what: &str, on: bool, f: fn(&mut App)) -> El {
+    card(l, i, name, what, Some(switch(l, name, on, f))).key(format!("card-{name}")).hover_border(l.faint).on_press(move |s: &mut App, tx: &mut Tx| { f(s); s.mark_settings(tx) })
+}
 fn switch(l: &Look, name: &'static str, on: bool, f: fn(&mut App)) -> El {
     Switch::new(on).label(name).hide_label().key(name).on_toggle_tx(move |s: &mut App, tx| { f(s); s.mark_settings(tx) }).build(&l.k)
 }
@@ -30,8 +34,8 @@ fn choice(l: &Look, key: &str, all: &[(&'static str, bool, fn(&mut App))]) -> El
     all.iter().fold(row().key(key.to_string()).padding(3.0).gap(2.0).radius(9.0).fill(l.panel).border(1.0, l.line), |r, (name, on, f)| {
         let (on, f) = (*on, *f);
         let e = row().key(format!("{key}-{name}")).h(26.0).px(14.0).center().radius(6.0).fill(if on { l.hover } else { l.panel }).role("radio").checked(on).label(*name).focusable(true)
-            .on_press(move |s: &mut App, tx: &mut Tx| { f(s); s.mark_settings(tx) }).child(l.label(*name).color(if on { l.text } else { l.muted }));
-        r.child(if on { e } else { e.hover_fill(l.raised) })
+            .on_press(move |s: &mut App, tx: &mut Tx| { f(s); s.mark_settings(tx) }).child(l.label(*name).color(if on { l.text } else { l.muted }).group_color(l.text));
+        r.child(if on { e } else { e.hover_group().hover_fill(l.raised) })
     })
 }
 /// A theme as a small window wearing it.
@@ -41,13 +45,13 @@ fn theme_card(l: &Look, th: &Theme, on: bool, dark: bool) -> El {
     let words = |a: (f32, &str), b: (f32, &str)| row().gap(4.0).child(bar(a.0, 4.0, a.1)).child(bar(b.0, 4.0, b.1));
     let page = col().w_full().grow(1.0).padding(9.0).gap(6.0).radius(6.0).fill(c(&th.bg)).border(1.0, c(&th.line))
         .child(bar(52.0, 5.0, &th.head)).child(words((26.0, &th.key), (58.0, &th.text))).child(words((70.0, &th.text), (24.0, &th.str))).child(words((34.0, &th.num), (40.0, &th.muted)));
-    let mini = col().w_full().h(88.0).px(5.0).pb(5.0).radius(8.0).fill(c(&th.panel)).child(tabs).child(page);
+    let mini = col().group_scale(1.02).w_full().h(88.0).px(5.0).pb(5.0).radius(8.0).fill(c(&th.panel)).child(tabs).child(page);
     let name = th.name.clone();
     let mut foot = row().w_full().h(30.0).px(6.0).center_y().child(l.label(&th.name).grow(1.0).min_w(0.0));
     if on { foot = foot.child(rune::icon(&ic::TICK, 14.0).color(l.accent)); }
     let e = col().key(format!("theme-{}", th.name)).w(198.0).padding(7.0).radius(12.0).border(if on { 1.5 } else { 1.0 }, if on { l.accent } else { l.line }).role("radio").checked(on).focusable(true).label(&th.name).press_scale(0.98)
         .on_press(move |s: &mut App, tx: &mut Tx| s.pick_theme(name.clone(), dark, tx)).child(mini).child(foot);
-    if on { e } else { e.hover_fill(l.hover) }
+    if on { e } else { e.hover_group().hover_fill(l.hover).hover_border(l.faint) }
 }
 fn appearance(s: &App, cx: &mut Cx<App>, l: &Look) -> El {
     let (dark, windows) = (cx.system_dark(), rgb(cx.accent()));
@@ -73,11 +77,11 @@ fn editor(s: &App, l: &Look) -> El {
     col().w_full().gap(26.0)
         .child(section(l, "Font", [font(s, l), card(l, &ic::SEARCH, "Zoom", "Ctrl with + or -, or Ctrl and the mouse wheel.", Some(zoom))]))
         .child(section(l, "Writing", [
-            card(l, &ic::JOIN, "Word wrap", "Long lines continue on the next row.", Some(switch(l, "Word wrap", s.set.wrap, |s| s.set.wrap ^= true))),
-            card(l, &ic::SORT, "Line numbers", "Shown beside each line.", Some(switch(l, "Line numbers", s.set.numbers, |s| s.set.numbers ^= true))),
-            card(l, &ic::SPELL, "Check spelling", "Uses the languages installed in Windows. Nothing is sent anywhere.", Some(switch(l, "Check spelling", s.set.spell, |s| s.set.spell ^= true)))]))
+            toggle(l, &ic::JOIN, "Word wrap", "Long lines continue on the next row.", s.set.wrap, |s| s.set.wrap ^= true),
+            toggle(l, &ic::SORT, "Line numbers", "Shown beside each line.", s.set.numbers, |s| s.set.numbers ^= true),
+            toggle(l, &ic::SPELL, "Check spelling", "Uses the languages installed in Windows. Nothing is sent anywhere.", s.set.spell, |s| s.set.spell ^= true)]))
         .child(section(l, "Scrolling", [
-            card(l, &ic::SPEED, "Speed up on long scrolls", "Keep the wheel turning and each notch goes further, up to four times.", Some(switch(l, "Speed up on long scrolls", s.set.speed_up, |s| s.set.speed_up ^= true))),
+            toggle(l, &ic::SPEED, "Speed up on long scrolls", "Keep the wheel turning and each notch goes further, up to four times.", s.set.speed_up, |s| s.set.speed_up ^= true),
             card(l, &ic::MOUSE, "Middle button", "Click it and move the mouse to scroll, or hold it and drag. Any click stops.", None)]))
 }
 fn show_folder(s: &mut App, d: &std::path::Path, tx: &mut Tx) { if tx.reveal_path(d).is_err() { s.say("Couldn't open the folder", Some(tx)) } }
@@ -144,7 +148,7 @@ fn found(s: &App, l: &Look) -> El {
     for (page, name, i, has) in PAGES {
         for what in has.iter().filter(|w| w.to_lowercase().contains(&q) || name.to_lowercase().contains(&q)) {
             any = true;
-            list = list.child(card(l, i, what, name, None).key(format!("found-{what}")).hover_fill(l.hover).role("button").label(*what).focusable(true).on_press(move |s: &mut App, _: &mut Tx| s.settings_page(page)));
+            list = list.child(card(l, i, what, name, None).key(format!("found-{what}")).hover_fill(l.hover).hover_border(l.faint).role("button").label(*what).focusable(true).on_press(move |s: &mut App, _: &mut Tx| s.settings_page(page)));
         }
     }
     if any { list } else { list.child(l.note(format!("No setting matches \u{201c}{}\u{201d}", s.set_q.text.trim()))) }
@@ -159,9 +163,9 @@ pub fn dialog(s: &App, page: Panel, cx: &mut Cx<App>, l: &Look, layer: &mut Vec<
     }
     for (p, name, i, _) in PAGES {
         let on = p == page && !searching;
-        let mut r = row().key(format!("page-{name}")).w_full().h(34.0).px(10.0).gap(10.0).center_y().radius(8.0).role("tab").label(name).checked(on).focusable(true).on_press(move |s: &mut App, _: &mut Tx| s.settings_page(p))
-            .child(rune::icon(i, 16.0).color(if on { l.accent } else { l.muted }));
-        if !slim { r = r.child(l.label(name).color(if on { l.text } else { l.muted })); } else { r = r.help(name); }
+        let mut r = row().key(format!("page-{name}")).hover_group().w_full().h(34.0).px(10.0).gap(10.0).center_y().radius(8.0).role("tab").label(name).checked(on).focusable(true).on_press(move |s: &mut App, _: &mut Tx| s.settings_page(p))
+            .child(rune::icon(i, 16.0).color(if on { l.accent } else { l.muted }).group_color(if on { l.accent } else { l.text }));
+        if !slim { r = r.child(l.label(name).color(if on { l.text } else { l.muted }).group_color(l.text)); } else { r = r.help(name); }
         rail = rail.child(if on { r.fill(l.raised).border(1.0, l.line) } else { r.hover_fill(l.hover) });
     }
     let name = PAGES.iter().find(|p| p.0 == page).map_or("Settings", |p| p.1);

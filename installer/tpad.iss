@@ -1,4 +1,5 @@
-; tPad's installer (Inno Setup 6). For this user only, so Windows asks for no administrator password.
+; tPad's installer (Inno Setup 6). Into Program Files, so Windows asks for approval once. tPad itself never runs as administrator.
+; Without administrator rights: setup.exe /CURRENTUSER installs to %LOCALAPPDATA%\Programs\tPad instead.
 ;   iscc /DAppVersion=0.1.0 /DExe=..\tpad.exe installer\tpad.iss
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -16,10 +17,11 @@ AppPublisher=tPad
 AppPublisherURL=https://github.com/TriptoAfsin/tPad
 AppSupportURL=https://github.com/TriptoAfsin/tPad/issues
 AppUpdatesURL=https://github.com/TriptoAfsin/tPad/releases
-DefaultDirName={localappdata}\Programs\tPad
+DefaultDirName={autopf}\tPad
 DisableProgramGroupPage=yes
 DisableDirPage=auto
-PrivilegesRequired=lowest
+PrivilegesRequired=admin
+PrivilegesRequiredOverridesAllowed=commandline
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
@@ -52,7 +54,8 @@ Name: "{autoprograms}\tPad"; Filename: "{app}\tpad.exe"
 Name: "{autodesktop}\tPad"; Filename: "{app}\tpad.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\tpad.exe"; Parameters: "--register"; Flags: runhidden waituntilterminated; Tasks: filetypes
+; As the person who started setup, so the file types are theirs and not the administrator's.
+Filename: "{app}\tpad.exe"; Parameters: "--register"; Flags: runhidden waituntilterminated runasoriginaluser; Tasks: filetypes
 Filename: "{app}\tpad.exe"; Description: "{cm:LaunchProgram,tPad}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
