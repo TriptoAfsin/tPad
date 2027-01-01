@@ -47,9 +47,10 @@ pub struct Frame { pub at: (i32, i32), pub size: (u32, u32), pub scale: f64, pub
 pub struct Settings { pub mode: Mode, pub light: String, pub dark: String, pub accent: String,
     /// The note shown beside the active one, whether it is on the left, and the left pane's share.
     pub beside: Option<u64>, pub beside_left: bool, pub split: f32,
-    pub wrap: bool, pub numbers: bool, pub spell: bool, pub speed_up: bool, pub shelf: bool, pub zoom: f32, pub font: String, pub font_size: f32, pub frame: Option<Frame> }
+    pub wrap: bool, pub numbers: bool, pub spell: bool, pub speed_up: bool, pub shelf: bool, pub zoom: f32, /// The size of the whole window's contents.
+    pub ui: f32, pub font: String, pub font_size: f32, pub frame: Option<Frame> }
 impl Default for Settings {
-    fn default() -> Self { Settings { mode: Mode::System, light: "Light".into(), dark: "tFiles".into(), accent: String::new(), beside: None, beside_left: false, split: 0.5, wrap: true, numbers: false, spell: true, speed_up: true, shelf: false, zoom: 1.0, font: "Cascadia Mono".into(), font_size: 14.0, frame: None } }
+    fn default() -> Self { Settings { mode: Mode::System, light: "Light".into(), dark: "tFiles".into(), accent: String::new(), beside: None, beside_left: false, split: 0.5, wrap: true, numbers: false, spell: true, speed_up: true, shelf: false, zoom: 1.0, ui: 1.0, font: crate::os::FONT.into(), font_size: 14.0, frame: None } }
 }
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
 #[serde(default)]
@@ -61,11 +62,16 @@ pub struct Store { pub dir: PathBuf }
 impl Store {
     pub fn open() -> Self {
         let dir = std::env::var_os("TPAD_HOME").map(PathBuf::from)
-            .or_else(|| std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("tPad")))
+            .or_else(|| crate::os::data_dir())
             .unwrap_or_else(|| ".tpad".into());
         Self::at(&dir)
     }
-    pub fn at(dir: &Path) -> Self { let _ = fs::create_dir_all(dir.join("notes")); Store { dir: dir.into() } }
+    pub fn at(dir: &Path) -> Self {
+        let _ = fs::create_dir_all(dir.join("notes"));
+        // Notes are nobody else's business on a shared computer. Windows keeps its folder private already.
+        #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700)); }
+        Store { dir: dir.into() }
+    }
     pub fn note_path(&self, id: u64) -> PathBuf { self.dir.join("notes").join(format!("{id}.txt")) }
     /// Every note, open and closed. A damaged list falls back to its last good copy, then to the notes themselves.
     pub fn load(&self) -> Index {

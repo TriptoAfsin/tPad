@@ -1,5 +1,5 @@
 //! How tPad looks. Every colour comes from the theme, every size from the constants here.
-use crate::{app::*, icons as ic, lang, store::{self, Mode}, textops as t, themes::Theme};
+use crate::{app::*, icons as ic, lang, os, store::{self, Mode}, textops as t, themes::Theme};
 use rune::{Color, Cx, El, Family, Icon, PointerPress, ScrollSpec, Spring, TextEdit, TextHighlight, TextStyle, Transition, Tx, col, el, row, text};
 use rune_kit::diff::{DiffMode, DiffView};
 use rune_kit::{ScrollBar, SplitPane, Dialog, DialogMetrics, CodeEditor, IconButton, IconButtonVariant, Kit, Menu, MenuEntry, MenuItem, PaletteSeed, Placement, SegmentedControl, Switch, TextInput, syntax::{Syntax, SyntaxTheme}};
@@ -20,6 +20,8 @@ const QUICK: Spring = Spring::new(0.16, 0.0);
 /// What the pointer lights fades in, and fades out a little slower. Set once on the root, so everything follows it.
 const WARM: Spring = Spring::new(0.12, 0.0);
 const COOL: Spring = Spring::new(0.2, 0.0);
+/// A highlight moving to another choice, and parts that fold open and shut.
+const SLIDE: Spring = Spring::new(0.22, 0.0);
 
 pub struct Look { bg: Color, panel: Color, raised: Color, hover: Color, line: Color, text: Color, muted: Color, faint: Color, accent: Color, sel: Color, k: Kit, syn: SyntaxTheme }
 fn c(h: &str) -> Color { Color::srgb(u32::from_str_radix(&h[1..], 16).unwrap_or(0)) }
@@ -46,13 +48,16 @@ impl Look {
     fn note(&self, s: impl Into<String>) -> El { text(s.into()).font(self.k.ty.small).color(self.muted) }
     /// An icon button. `help` names the action, `keys` is its shortcut.
     fn icon(&self, i: &'static Icon, help: &str, keys: &str, on: bool, f: impl Fn(&mut App, &mut Tx) + 'static) -> El {
-        let tip = if keys.is_empty() { help.to_string() } else { format!("{help} ({keys})") };
+        let tip = if keys.is_empty() { help.to_string() } else { format!("{help} ({})", os::keys(keys)) };
         IconButton::new(i).variant(IconButtonVariant::GhostMuted).label(help).side(28.0).pressed(on).on_press(f).build(&self.k).help(tip).press_scale(0.94)
     }
 }
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let l = look(&s.shown(cx.system_dark(), rgb(cx.accent())));
+    let size = s.set.ui.clamp(UI_SIZES[0], UI_SIZES[UI_SIZES.len() - 1]);
+    cx.zoom(size);
+    cx.titlebar_height(BAR * size);
     let mut layer = vec![];
     // The page is a rounded card on the window's frame, which carries the tabs, the shelf and the status bar.
     let mut body = col().key("card-page").grow(1.0).h_full().min_w(0.0).radius(PAGE).fill(l.bg).border(1.0, l.line);
@@ -108,7 +113,7 @@ fn marks(n: &Note, l: &Look) -> Option<El> {
 }
 /// The unsaved dot: a file with edits Ctrl+S hasn't written, or a note the next autosave hasn't reached.
 fn unsaved(s: &App, n: &Note, l: &Look) -> Option<El> {
-    let what = if n.meta.dirty { "Unsaved changes. Ctrl+S saves the file." } else if s.saving(n.meta.id) { "Saving" } else { return None };
+    let what = if n.meta.dirty { &format!("Unsaved changes. {} saves the file.", os::keys("Ctrl+S")) } else if s.saving(n.meta.id) { "Saving" } else { return None };
     Some(el().key("unsaved").size(7.0, 7.0).radius(4.0).fill(l.accent).role("status").label(what).help(what))
 }
 fn closer(id: u64, l: &Look) -> El {
@@ -197,7 +202,7 @@ fn editor(s: &App, n: &Note, l: &Look) -> El {
     let mut k = l.k.clone();
     (k.c.layer_01, k.c.border_muted) = (l.bg, l.bg);
     let size = s.set.font_size * s.set.zoom;
-    let style = TextStyle { family: Family::intern(&format!("\"{}\", Cascadia Mono, Consolas", s.set.font)), size, line_height: (size * 1.6).round(), ..l.k.ty.mono };
+    let style = TextStyle { family: Family::intern(&format!("\"{}\", {}", s.set.font, os::MONO)), size, line_height: (size * 1.6).round(), ..l.k.ty.mono };
     let here = s.hit_at();
     let marks = if s.find.open && id == s.active { s.find.hits.iter().enumerate().take(2000).map(|(i, r)| TextHighlight::new(r.clone(), if Some(i) == here { l.accent.alpha(0.45) } else { l.accent.alpha(0.2) })).collect() } else { vec![] };
     let e = CodeEditor::new(&n.doc).key(format!("ed-{}", n.meta.id)).label(n.title()).language_opt(lang::highlighter(n.lang()).map(String::from)).syntax_theme(l.syn)
@@ -213,7 +218,7 @@ fn editor(s: &App, n: &Note, l: &Look) -> El {
     let page = if s.set.wrap { page.scroll(ScrollSpec::default()) } else { page.scroll_xy() };
     col().key("paper").grow(1.0).w_full().min_h(0.0).py(4.0).px(1.0).child(page.child(e.grow(1.0).w_full()).scroll_bar(&k).grow(1.0).w_full().min_h(0.0))
         .on_wheel(move |s: &mut App, mut e, tx| {
-            if e.mods.ctrl { s.zoom(if e.dy > 0.0 { 0.1 } else { -0.1 }, tx); return true; }
+            if e.mods.ctrl || e.mods.cmd { s.zoom(if e.dy > 0.0 { 0.1 } else { -0.1 }, tx); return true; }
             if !e.notch || e.precise || e.mods.shift || e.dy == 0.0 || !s.set.speed_up { return false; }
             // Every notch goes this way: after one is passed on untouched, the rest of the turn no longer comes here.
             e.dy *= s.wheel.turn(e.dy > 0.0, std::time::Instant::now());
@@ -249,12 +254,13 @@ fn find_box(s: &App, cx: &mut Cx<App>, l: &Look) -> El {
         .role("dialog").label("Find and replace").transition(Transition::offset(0.0, -10.0))
         .child(row().w_full().center_y().child(tabs).child(el().grow(1.0)).child(l.icon(&ic::CLOSE, "Close", "Esc", false, |s, tx| s.close_find(tx)).key("f-close")))
         .child(field(l, &f.q, "find-q", "Find in this note", |s| &mut s.find.q, |s, tx| s.find_step(false, tx), |s, _| s.refresh()).w_full());
-    if f.replace { b = b.child(field(l, &f.with, "find-with", "Replace with", |s| &mut s.find.with, |s, tx| s.replace_one(tx), |_, _| {}).w_full()); }
-    b = b.child(row().w_full().gap(4.0).center_y()
+    // Folds open under the first field, so nothing below it jumps.
+    let fold = |key: &str, open: bool, e: &dyn Fn() -> El| { let f = col().key(key.to_string()).w_full().animated_height_auto(open, SLIDE); if open { f.child(e()) } else { f } };
+    b = b.child(col().w_full().child(fold("with", f.replace, &|| col().w_full().pb(10.0).child(field(l, &f.with, "find-with", "Replace with", |s| &mut s.find.with, |s, tx| s.replace_one(tx), |_, _| {}).w_full()))).child(row().w_full().gap(4.0).center_y()
         .child(l.icon(&ic::CASE, "Match case", "", f.case, |s, _| { s.find.case ^= true; s.refresh() }).key("f-case")).child(l.icon(&ic::WORD, "Whole word", "", f.word, |s, _| { s.find.word ^= true; s.refresh() }).key("f-word"))
         .child(el().grow(1.0)).child(l.note(count).role("status").pr(4.0))
-        .child(l.icon(&ic::UP, "Previous match", "Shift+F3", false, |s, tx| s.find_step(true, tx)).key("f-up")).child(l.icon(&ic::DOWN, "Next match", "F3", false, |s, tx| s.find_step(false, tx)).key("f-down")));
-    if f.replace && !f.hits.is_empty() { b = b.child(row().key("rep").w_full().gap(8.0).child(el().grow(1.0)).child(words(l, "Replace", "rep-1", |s, tx| s.replace_one(tx))).child(words(l, "Replace all", "rep-all", |s, tx| s.replace_all(tx)))); }
+        .child(l.icon(&ic::UP, "Previous match", "Shift+F3", false, |s, tx| s.find_step(true, tx)).key("f-up")).child(l.icon(&ic::DOWN, "Next match", "F3", false, |s, tx| s.find_step(false, tx)).key("f-down")))
+        .child(fold("rep", f.replace && !f.hits.is_empty(), &|| row().w_full().pt(10.0).gap(8.0).child(el().grow(1.0)).child(words(l, "Replace", "rep-1", |s, tx| s.replace_one(tx))).child(words(l, "Replace all", "rep-all", |s, tx| s.replace_all(tx))))));
     // A window of matches around the current one, each with its line.
     const SHOWN: usize = 6;
     if !f.hits.is_empty() && h > 420.0 {
@@ -317,7 +323,7 @@ fn ago(t: u64) -> String {
 fn panel(s: &App, cx: &mut Cx<App>, l: &Look) -> El {
     let (w, h) = (cx.window_width(), cx.window_height());
     let card = col().key("card").w(400f32.min(w - 16.0)).max_h(h - BAR - 56.0).radius(12.0).fill(l.raised).border(1.0, l.line).shadow(8.0, 28.0, Color::BLACK.alpha(0.28)).hit()
-        .transition(Transition::offset(0.0, -6.0));
+        .transition(Transition::offset(24.0, 0.0));
     let card = history(s, card, l);
     el().key("panel").absolute(0.0, BAR).w_full().h(h - BAR).child(el().key("away").absolute(0.0, 0.0).w_full().h_full().on_press(move |s: &mut App, tx: &mut Tx| if s.panel == Some(Panel::History) { s.toggle_panel(Panel::History, tx) })).child(card.pin(None, Some(FLOAT), Some(if w < 448.0 { FRAME } else { FRAME + FLOAT }), None))
 }
@@ -347,7 +353,7 @@ fn font(s: &App, l: &Look) -> El {
         .child(l.label(&s.set.font).grow(1.0).min_w(0.0)).child(rune::icon(if s.font_list { &ic::UP } else { &ic::DOWN }, 14.0).color(l.muted).group_color(l.text));
     let top = row().w_full().gap(4.0).center_y().child(pick).child(l.icon(&ic::MINUS, "Smaller text", "", false, |s, tx| s.font_size(-1.0, tx)).key("font-less"))
         .child(l.label(format!("{:.0}", s.set.font_size)).w(20.0)).child(l.icon(&ic::PLUS, "Larger text", "", false, |s, tx| s.font_size(1.0, tx)).key("font-more"));
-    let mut all = col().w_full().gap(6.0).child(top);
+    let mut drop = col().key("font-drop").w_full().animated_height_auto(s.font_list, SLIDE);
     if s.font_list {
         let q = s.font_q.text.trim().to_lowercase();
         let found = s.fonts.iter().filter(|f| f.to_lowercase().contains(&q)).take(40);
@@ -356,16 +362,16 @@ fn font(s: &App, l: &Look) -> El {
             c.child(row().key(format!("font-{f}")).w_full().h(30.0).px(10.0).center_y().radius(6.0).fill(if on { l.sel } else { l.raised }).hover_fill(l.hover).role("radio").checked(on).label(f).focusable(true)
                 .on_press(move |s: &mut App, tx: &mut Tx| { s.set.font = name.clone(); s.mark_settings(tx) }).child(l.label(f).font(TextStyle { family: Family::intern(f), ..l.k.ty.body })))
         });
-        all = all.child(col().key("font-box").w_full().gap(4.0).transition(Transition::opacity()).child(field(l, &s.font_q, "font-q", "Search fonts", |s| &mut s.font_q, |_, _| {}, |_, _| {})).child(list));
+        drop = drop.child(col().key("font-box").w_full().pt(6.0).gap(4.0).transition(Transition::opacity()).child(field(l, &s.font_q, "font-q", "Search fonts", |s| &mut s.font_q, |_, _| {}, |_, _| {})).child(list));
     }
-    all
+    col().w_full().child(top).child(drop)
 }
 
 /// Accent swatches, each in the exact shade this theme will show, and a box for any other colour.
 fn accent(s: &App, windows: [u8; 3], dark: bool, l: &Look) -> El {
     let t = s.theme(dark);
     let shade = |h: [u8; 3]| c(&t.with_accent(h).accent);
-    let all = [("Theme's own", "", c(&t.accent)), ("Windows", "windows", shade(windows))].into_iter().chain(crate::themes::ACCENTS.iter().map(|(n, h)| (*n, *h, shade(crate::themes::hex(h).unwrap_or_default()))));
+    let all = [("Theme's own", "", c(&t.accent)), (os::NAME, "windows", shade(windows))].into_iter().chain(crate::themes::ACCENTS.iter().map(|(n, h)| (*n, *h, shade(crate::themes::hex(h).unwrap_or_default()))));
     let row_of = all.fold(row().w_full().flex_wrap().gap(4.0).center_y(), |r, (name, v, colour)| {
         let on = s.set.accent == v;
         r.child(el().key(format!("accent-{name}")).size(26.0, 26.0).center().radius(13.0).border(2.0, if on { l.text } else { l.raised }).hover_fill(l.hover).role("radio").checked(on).focusable(true).label(name).help(name).hover_group().press_scale(0.94)
@@ -375,7 +381,7 @@ fn accent(s: &App, windows: [u8; 3], dark: bool, l: &Look) -> El {
     let take = |s: &mut App, tx: &mut Tx| if let Some(h) = crate::themes::hex(&s.accent_q.text) { s.set.accent = crate::themes::show(h); s.mark_settings(tx) };
     row_of.child(field(l, &s.accent_q, "accent-q", "#hex", |s| &mut s.accent_q, take, take).w(84.0))
 }
-pub const TAGLINE: &str = "Write it down. It's already saved.";
+pub const TAGLINE: &str = "Room for every thought.";
 pub const SUBTITLE: &str = "A fast, light notepad for notes, code and quick thoughts.";
 const HOME: &str = "https://github.com/TriptoAfsin/tPad";
 /// The icon, drawn by `scripts/icon.py`.
@@ -399,7 +405,7 @@ fn item(name: impl Into<String>, keys: &str, f: impl Fn(&mut App, &mut Tx) + 'st
     let mut m = MenuItem::new(name.clone()).on_select_tx(move |s: &mut App, tx| { s.menu = None; f(s, tx) });
     if let Some(i) = ic::for_menu(&name) { m = m.icon(i); }
     if let Some(k) = name.chars().find(|c| c.is_alphanumeric()) { m = m.access_key(k); }
-    if keys.is_empty() { m } else { m.shortcut(keys) }
+    if keys.is_empty() { m } else { m.shortcut(os::keys(keys)) }
 }
 fn sub(m: &OpenMenu, id: &'static str, items: Vec<MenuItem>) -> MenuItem {
     MenuItem::new(id).icon(ic::for_menu(id).unwrap_or(&ic::LINES)).access_key(id.chars().next().unwrap_or('m')).submenu(items.into_iter().map(MenuEntry::item).collect(), m.sub == Some(id))
@@ -419,7 +425,7 @@ fn menu(s: &App, m: &OpenMenu, l: &Look, layer: &mut Vec<El>) {
             b = b.item(item("Rename", "F2", move |s, tx| s.rename_start(id, tx))).item(item(if n.meta.pinned { "Unpin" } else { "Pin" }, "Ctrl+Shift+P", move |s, tx| s.pin(id, tx))).item(item("Duplicate", "Ctrl+Shift+D", move |s, tx| s.duplicate(id, tx)));
             if let Some(p) = n.meta.path.clone() {
                 let q = p.clone();
-                b = b.separator().item(item("Copy path", "", move |_, tx| tx.copy(p.to_string_lossy()))).item(item("Show in Explorer", "", move |s, tx| if tx.reveal_path(&q).is_err() { s.say("Couldn't show the file", Some(tx)) }));
+                b = b.separator().item(item("Copy path", "", move |_, tx| tx.copy(p.to_string_lossy()))).item(item(os::SHOW_FILE, "", move |s, tx| if tx.reveal_path(&q).is_err() { s.say("Couldn't show the file", Some(tx)) }));
             }
             b = b.separator().item(item("Open beside", "", move |s, tx| s.open_beside(id, tx)));
             if id != s.active { b = b.item(item("Compare with current note", "", move |s, tx| s.compare_with(id, tx))); }

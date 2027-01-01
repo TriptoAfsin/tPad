@@ -14,7 +14,7 @@ fn start(d: &std::path::Path, files: Vec<PathBuf>) -> Runtime<App> {
 }
 fn run(rt: &mut Runtime<App>, n: usize) { for _ in 0..n { rt.frame(1.0 / 60.0); } }
 fn press(rt: &mut Runtime<App>, key: Key, mods: Mods) { rt.key(KeyEvent { key, mods }); run(rt, 2); }
-fn ctrl() -> Mods { Mods { cmd: true, ctrl: true, ..Mods::default() } }
+fn ctrl() -> Mods { Mods { cmd: true, ctrl: !crate::os::MAC, logo: crate::os::MAC, ..Mods::default() } }
 fn typed(rt: &mut Runtime<App>, s: &str) { for c in s.chars() { if c == '\n' { press(rt, Key::Enter, Mods::default()) } else { press(rt, Key::Text(c.to_string()), Mods::default()) } } }
 fn body(rt: &Runtime<App>) -> String { rt.state.cur().doc.text.to_string() }
 
@@ -354,6 +354,19 @@ fn body(rt: &Runtime<App>) -> String { rt.state.cur().doc.text.to_string() }
     rt.state.finish();
     std::fs::remove_dir_all(&d).unwrap();
 }
+#[test] fn the_interface_size_steps_and_stays_in_range() {
+    let d = dir("ui-size");
+    let mut rt = start(&d, vec![]);
+    press(&mut rt, Key::Command(','), ctrl()); run(&mut rt, 20);
+    rt.click("ui-more"); run(&mut rt, 20);
+    assert_eq!(rt.state.set.ui, 1.1);
+    for want in [1.25, 1.5, 1.75, 2.0, 2.0] { rt.update(|s, tx| s.resize_ui(true, tx)); run(&mut rt, 20); assert_eq!(rt.state.set.ui, want); }
+    for _ in 0..9 { rt.update(|s, tx| s.resize_ui(false, tx)); run(&mut rt, 20); }
+    assert_eq!(rt.state.set.ui, 0.8);
+    rt.state.finish();
+    assert_eq!(start(&d, vec![]).state.set.ui, 0.8, "kept for next time");
+    std::fs::remove_dir_all(&d).unwrap();
+}
 #[test] fn escape_closes_every_dialog() {
     let d = dir("escape");
     let mut rt = start(&d, vec![]);
@@ -377,7 +390,7 @@ fn page(rt: &Runtime<App>) -> f64 { rt.scroll_offset_f64(&ui::page_key(rt.state.
     let f = d.join("long.txt");
     std::fs::write(&f, "a line of text\n".repeat(5000)).unwrap();
     let mut rt = start(&d, vec![f]);
-    let mut notch = |rt: &mut Runtime<App>, n: usize| {
+    let notch = |rt: &mut Runtime<App>, n: usize| {
         let from = page(rt);
         for _ in 0..n { let mut e = rune::WheelEvent::new(0.0, -60.0); (e.x, e.y, e.notch, e.ticks) = (400.0, 300.0, true, Some(-1.0)); rt.pointer_move(400.0, 300.0); rt.wheel_event(e); rt.frame(1.0 / 60.0); }
         run(rt, 60);

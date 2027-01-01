@@ -1,0 +1,70 @@
+# What `rune bundle` puts in the macOS and Linux downloads. Windows has installer/tpad.iss.
+[bundle]
+name = "tPad"
+id = "io.github.triptoafsin.tpad"
+copyright = "MIT licence"
+# Each ending from KINDS in src/assoc.rs. A test checks that none is missing.
+file_types = [
+    "txt:text/plain::Editor",
+    "text:text/plain::Editor",
+    "md:text/markdown::Editor",
+    "markdown:text/markdown::Editor",
+    "mdown:text/markdown::Editor",
+    "mkd:text/markdown::Editor",
+    "json:application/json::Editor",
+    "jsonc:application/json::Editor",
+    "jsonl:application/json::Editor",
+    "webmanifest:application/manifest+json::Editor",
+    "yaml:application/yaml::Editor",
+    "yml:application/yaml::Editor",
+    "toml:application/toml::Editor",
+    "ini:text/plain::Editor",
+    "cfg:text/plain::Editor",
+    "conf:text/plain::Editor",
+    "env:text/plain::Editor",
+    "properties:text/plain::Editor",
+    "editorconfig:text/plain::Editor",
+    "gitconfig:text/plain::Editor",
+    "gitignore:text/plain::Editor",
+    "gitattributes:text/plain::Editor",
+    "npmrc:text/plain::Editor",
+    "log:text/x-log::Editor",
+    "csv:text/csv::Editor",
+    "tsv:text/tab-separated-values::Editor",
+    "js:text/javascript::Editor",
+    "mjs:text/javascript::Editor",
+    "cjs:text/javascript::Editor",
+    "ts:text/plain::Editor",
+    "jsx:text/plain::Editor",
+    "tsx:text/plain::Editor",
+    "css:text/css::Editor",
+    "scss:text/x-scss::Editor",
+    "xml:application/xml::Editor",
+    "svg:image/svg+xml::Editor",
+    "html:text/html::Editor",
+    "sql:application/sql::Editor",
+    "py:text/x-python::Editor",
+    "rs:text/rust::Editor",
+    "go:text/x-go::Editor",
+    "java:text/x-java::Editor",
+    "c:text/x-csrc::Editor",
+    "h:text/x-chdr::Editor",
+    "cpp:text/x-c++src::Editor",
+    "sh:application/x-shellscript::Editor",
+    "ps1:text/plain::Editor",
+]
+
+[bundle.linux]
+icons = [
+    "icons/tpad-16.png",
+    "icons/tpad-32.png",
+    "icons/tpad-48.png",
+    "icons/tpad-64.png",
+    "icons/tpad-128.png",
+    "icons/tpad-256.png",
+    "icons/tpad-512.png",
+]
+
+[bundle.deb]
+depends = ["libc6", "libwayland-client0", "libxkbcommon0"]
+recommends = ["fontconfig", "libvulkan1", "xdg-desktop-portal", "xdg-utils"]

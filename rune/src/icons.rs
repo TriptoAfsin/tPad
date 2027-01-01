@@ -59,6 +59,7 @@ icons! {
     SNAKE "snake" "M2.5 5.5H6M10 5.5H13.5M6.3 12H9.7"
     SUN "sun" "M8 5.3A2.7 2.7 0 1 1 8 10.7A2.7 2.7 0 1 1 8 5.3M8 1.8V3M8 13V14.2M1.8 8H3M13 8H14.2M3.6 3.6L4.5 4.5M11.5 11.5L12.4 12.4M3.6 12.4L4.5 11.5M11.5 4.5L12.4 3.6"
     KEYS "keys" "M3 4.2H13A1.2 1.2 0 0 1 14.2 5.4V10.6A1.2 1.2 0 0 1 13 11.8H3A1.2 1.2 0 0 1 1.8 10.6V5.4A1.2 1.2 0 0 1 3 4.2ZM4.6 6.8V6.9M6.9 6.8V6.9M9.1 6.8V6.9M11.4 6.8V6.9M5.5 9.4H10.5"
+    RESIZE "resize" "M9.5 3H13V6.5M13 3L9 7M6.5 13H3V9.5M3 13L7 9"
     INFO "info" "M8 2.6A5.4 5.4 0 1 1 8 13.4A5.4 5.4 0 1 1 8 2.6M8 7.4V10.8M8 5.1V5.2"
     TICK "tick" "M3.5 8.5L6.5 11.5L12.5 5"
     KEBAB "kebab" "M2.5 8H5M7 8H9M11 8H13.5"
@@ -74,7 +75,7 @@ pub fn for_menu(label: &str) -> Option<&'static Icon> {
         "Convert" => &CONVERT, "Minify JSON" => &MINIFY, "Encode Base64" | "Encode for URL" => &ENCODE, "Decode Base64" | "Decode from URL" => &DECODE,
         "Markdown" => &MARKDOWN, "Bold" => &BOLD, "Italic" => &ITALIC, "Link" => &LINK, "Quote" => &QUOTE, "Checklist" => &CHECK,
         "Insert date and time" => &CLOCK, "Pin" | "Unpin" | "Pin note" | "Unpin note" => &PIN, "Remember this note" | "Don't remember this note" => &GHOST,
-        "Rename" => &RENAME, "Show in Explorer" => &FOLDER, "Open link" => &OPEN, "Close" => &CLOSE, "Close others" => &OTHERS,
+        "Rename" => &RENAME, "Show in Explorer" | "Show in Finder" | "Show in folder" => &FOLDER, "Open link" => &OPEN, "Close" => &CLOSE, "Close others" => &OTHERS,
         "Close to the right" => &RIGHT, "Close those below" => &DOWN, "Add to dictionary" => &BOOK, "Open beside" => &BESIDE, "Compare with current note" | "Compare with saved file" | "Compare with clipboard" => &DIFF, _ => return None,
     })
 }

@@ -54,7 +54,10 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
     let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?.to_string_lossy().into_owned();
     let tmp = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
-    let r = (|| { let mut f = fs::File::create(&tmp)?; f.write_all(data)?; f.sync_all()?; drop(f); fs::rename(&tmp, &path) })();
+    let r = (|| { let mut f = fs::File::create(&tmp)?; f.write_all(data)?;
+        // The new file takes the old one's place, so it has to stay runnable, or private, as that was.
+        #[cfg(unix)] if let Ok(m) = fs::metadata(&path) { f.set_permissions(m.permissions())?; }
+        f.sync_all()?; drop(f); fs::rename(&tmp, &path) })();
     if r.is_err() { let _ = fs::remove_file(&tmp); }
     r
 }

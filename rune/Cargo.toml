@@ -6,10 +6,29 @@ license = "MIT"
 publish = false
 
 [dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "c0723adc026615270b83e2088bea15d1b424137e", default-features = false, features = ["accessibility", "app-drag", "cpu-boot", "dx12-backend", "icons", "partial-damage", "retained-paint", "spellcheck", "text-edit", "text-full", "virtual-list"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "c0723adc026615270b83e2088bea15d1b424137e", default-features = false, features = ["accessibility", "app-drag", "cpu-boot", "icons", "native-file-dialog", "partial-damage", "retained-paint", "spellcheck", "text-edit", "text-full", "virtual-list"] }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "c0723adc026615270b83e2088bea15d1b424137e", default-features = false, features = ["code-editor", "menu", "shell-layout", "syntax"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# What each system needs on top. Cargo adds these to the list above.
+[target.'cfg(windows)'.dependencies.rune]
+git = "https://github.com/anomalyco/rune"
+rev = "c0723adc026615270b83e2088bea15d1b424137e"
+default-features = false
+features = ["dx12-backend"]
+
+[target.'cfg(target_os = "macos")'.dependencies.rune]
+git = "https://github.com/anomalyco/rune"
+rev = "c0723adc026615270b83e2088bea15d1b424137e"
+default-features = false
+features = ["metal-backend", "macos-standard-menus"]
+
+[target.'cfg(target_os = "linux")'.dependencies.rune]
+git = "https://github.com/anomalyco/rune"
+rev = "c0723adc026615270b83e2088bea15d1b424137e"
+default-features = false
+features = ["dbus", "kde-blur", "x11"]
 
 [build-dependencies]
 winresource = { version = "0.1", default-features = false }

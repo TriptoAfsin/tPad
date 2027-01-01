@@ -3,7 +3,7 @@ use super::*;
 
 /// A section, its name and picture, and what the search box finds in it.
 const PAGES: [(Panel, &str, &Icon, &[&str]); 6] = [
-    (Panel::Settings, "Appearance", &ic::SUN, &["Mode: System, Light or Dark", "Light theme", "Dark theme", "Accent colour", "New theme (JSON)", "Themes folder", "Tabs or shelf"]),
+    (Panel::Settings, "Appearance", &ic::SUN, &["Mode: System, Light or Dark", "Light theme", "Dark theme", "Accent colour", "New theme (JSON)", "Themes folder", "Tabs or shelf", "Interface size"]),
     (Panel::Editor, "Editor", &ic::CASE, &["Font", "Text size", "Zoom", "Word wrap", "Line numbers", "Check spelling", "Scrolling"]),
     (Panel::Notes, "Notes", &ic::NOTE, &["Where notes are saved", "Notes folder", "Clear history", "Reopen closed notes"]),
     (Panel::Types, "File types", &ic::FOLDER, &["Open files with tPad", "Open with", "Default app for text files", "File icons"]),
@@ -29,13 +29,16 @@ fn toggle(l: &Look, i: &'static Icon, name: &'static str, what: &str, on: bool, 
 fn switch(l: &Look, name: &'static str, on: bool, f: fn(&mut App)) -> El {
     Switch::new(on).label(name).hide_label().key(name).on_toggle_tx(move |s: &mut App, tx| { f(s); s.mark_settings(tx) }).build(&l.k)
 }
-/// Two or three choices side by side.
+/// Two or three choices side by side. The highlight slides to the one that is picked.
 fn choice(l: &Look, key: &str, all: &[(&'static str, bool, fn(&mut App))]) -> El {
-    all.iter().fold(row().key(key.to_string()).padding(3.0).gap(2.0).radius(9.0).fill(l.panel).border(1.0, l.line), |r, (name, on, f)| {
+    const ONE: f32 = 72.0;
+    const GAP: f32 = 2.0;
+    let mut r = row().key(key.to_string()).padding(3.0).gap(GAP).radius(9.0).fill(l.panel).border(1.0, l.line);
+    if let Some(i) = all.iter().position(|c| c.1) { r = r.child(el().key("pill").absolute(3.0, 3.0).size(ONE, 26.0).radius(6.0).fill(l.hover).offset(i as f32 * (ONE + GAP), 0.0).offset_motion(SLIDE)); }
+    all.iter().fold(r, |r, (name, on, f)| {
         let (on, f) = (*on, *f);
-        let e = row().key(format!("{key}-{name}")).h(26.0).px(14.0).center().radius(6.0).fill(if on { l.hover } else { l.panel }).role("radio").checked(on).label(*name).focusable(true)
-            .on_press(move |s: &mut App, tx: &mut Tx| { f(s); s.mark_settings(tx) }).child(l.label(*name).color(if on { l.text } else { l.muted }).group_color(l.text));
-        r.child(if on { e } else { e.hover_group().hover_fill(l.raised) })
+        r.child(row().key(format!("{key}-{name}")).size(ONE, 26.0).center().radius(6.0).role("radio").checked(on).label(*name).focusable(true).hover_group()
+            .on_press(move |s: &mut App, tx: &mut Tx| { f(s); s.mark_settings(tx) }).child(l.label(*name).color(if on { l.text } else { l.muted }).group_color(l.text)))
     })
 }
 /// A theme as a small window wearing it.
@@ -61,13 +64,16 @@ fn appearance(s: &App, cx: &mut Cx<App>, l: &Look) -> El {
     };
     let mode = choice(l, "mode", &[("System", s.set.mode == Mode::System, |s| s.set.mode = Mode::System), ("Light", s.set.mode == Mode::Light, |s| s.set.mode = Mode::Light), ("Dark", s.set.mode == Mode::Dark, |s| s.set.mode = Mode::Dark)]);
     let view = choice(l, "view-as", &[("Tabs", !s.set.shelf, |s| s.set.shelf = false), ("Shelf", s.set.shelf, |s| s.set.shelf = true)]);
+    let at = |up: bool| UI_SIZES.iter().any(|k| if up { *k > s.set.ui + 0.01 } else { *k < s.set.ui - 0.01 });
+    let step = |i, help: &str, key: &str, up: bool| l.icon(i, help, "", false, move |s, tx| s.resize_ui(up, tx)).key(key.to_string()).opacity(if at(up) { 1.0 } else { 0.35 });
+    let size = row().gap(4.0).center_y().child(step(&ic::MINUS, "Smaller interface", "ui-less", false)).child(row().w(44.0).center().child(l.label(format!("{:.0}%", s.set.ui * 100.0)))).child(step(&ic::PLUS, "Larger interface", "ui-more", true));
     let own = row().gap(8.0).child(words(l, "New theme (JSON)", "new-theme", move |s, tx| s.new_theme(dark, windows, tx))).child(words(l, "Open themes folder", "themes", |s, tx| { let d = s.themes_dir(); let _ = std::fs::create_dir_all(&d); show_folder(s, &d, tx) }));
     // The themes in use now come first.
     let (light, night) = (section(l, "Light theme", [themes(false)]), section(l, "Dark theme", [themes(true)]));
     let on_dark = match s.set.mode { Mode::System => dark, m => m == Mode::Dark };
     let (first, second) = if on_dark { (night, light) } else { (light, night) };
     col().w_full().gap(26.0)
-        .child(section(l, "Layout", [card(l, &ic::SUN, "Mode", "System follows Windows between your light and dark theme.", Some(mode)), card(l, &ic::SHELF, "Open notes", "Tabs along the top, or a list down the side.", Some(view))]))
+        .child(section(l, "Layout", [card(l, &ic::SUN, "Mode", format!("System follows {} between your light and dark theme.", os::NAME), Some(mode)), card(l, &ic::SHELF, "Open notes", "Tabs along the top, or a list down the side.", Some(view)), card(l, &ic::RESIZE, "Interface size", "Makes everything in the window larger or smaller, notes included.", Some(size))]))
         .child(section(l, "Accent", [accent(s, windows, dark, l)]))
         .child(first).child(second)
         .child(section(l, "Your own themes", [l.note("A theme is a small JSON file. It changes the window as soon as you save it.").wrap(), own]))
@@ -75,11 +81,11 @@ fn appearance(s: &App, cx: &mut Cx<App>, l: &Look) -> El {
 fn editor(s: &App, l: &Look) -> El {
     let zoom = row().gap(4.0).center_y().child(l.note(format!("{:.0}%", s.set.zoom * 100.0))).child(words(l, "Reset", "zoom-reset", |s, tx| { s.set.zoom = 1.0; s.mark_settings(tx) }));
     col().w_full().gap(26.0)
-        .child(section(l, "Font", [font(s, l), card(l, &ic::SEARCH, "Zoom", "Ctrl with + or -, or Ctrl and the mouse wheel.", Some(zoom))]))
+        .child(section(l, "Font", [font(s, l), card(l, &ic::SEARCH, "Zoom", format!("The text of your notes: {0} with + or -, or {0} and the mouse wheel.", os::caps("Ctrl+S")[0]), Some(zoom))]))
         .child(section(l, "Writing", [
             toggle(l, &ic::JOIN, "Word wrap", "Long lines continue on the next row.", s.set.wrap, |s| s.set.wrap ^= true),
             toggle(l, &ic::SORT, "Line numbers", "Shown beside each line.", s.set.numbers, |s| s.set.numbers ^= true),
-            toggle(l, &ic::SPELL, "Check spelling", "Uses the languages installed in Windows. Nothing is sent anywhere.", s.set.spell, |s| s.set.spell ^= true)]))
+            toggle(l, &ic::SPELL, "Check spelling", if os::WINDOWS { "Uses the languages installed in Windows. Nothing is sent anywhere." } else { "Uses the dictionaries on this computer. Nothing is sent anywhere." }, s.set.spell, |s| s.set.spell ^= true)]))
         .child(section(l, "Scrolling", [
             toggle(l, &ic::SPEED, "Speed up on long scrolls", "Keep the wheel turning and each notch goes further, up to four times.", s.set.speed_up, |s| s.set.speed_up ^= true),
             card(l, &ic::MOUSE, "Middle button", "Click it and move the mouse to scroll, or hold it and drag. Any click stops.", None)]))
@@ -98,7 +104,9 @@ fn notes(s: &App, l: &Look) -> El {
             card(l, &ic::HISTORY, "Closed notes", closed, clear),
             card(l, &ic::GHOST, "Private notes", "Right-click a note and choose \u{201c}Don't remember this note\u{201d}. It is never written to disk.", None)]))
 }
-fn types(s: &App, l: &Look) -> El {
+/// How to open files with tPad: a button on Windows, and a few words elsewhere, where installing it is enough.
+#[cfg(windows)]
+fn setup(s: &App, l: &Look) -> Vec<El> {
     use crate::assoc::State;
     let (what, name) = match s.types {
         State::Off => ("Adds tPad to \u{201c}Open with\u{201d} in Explorer, and to Windows' list of default apps. Only for you, and you can undo it here.".to_string(), "Set up"),
@@ -109,12 +117,20 @@ fn types(s: &App, l: &Look) -> El {
     if s.types == State::On {
         setup.push(card(l, &ic::CHECK, "Make it the default", "Windows asks you to choose: pick tPad for each kind of file, and its icon follows.", Some(words(l, "Open Windows settings", "types-default", |s, tx| if !crate::assoc::choose_defaults() { s.say("Couldn't open Windows settings", Some(tx)) }))));
     }
+    setup
+}
+#[cfg(not(windows))]
+fn setup(_: &App, l: &Look) -> Vec<El> {
+    let how = if os::MAC { "In Finder, right-click a file and choose Open With. To always use tPad, pick it under Get Info, then Change All." } else { "In your file manager, right-click a file and choose Open With. tPad is in that list once it is installed." };
+    vec![card(l, &ic::OPEN, "Open files with tPad", how, None)]
+}
+fn types(s: &App, l: &Look) -> El {
     let list = crate::assoc::KINDS.iter().enumerate().fold(col().w_full().px(16.0).py(4.0).radius(12.0).fill(l.panel).border(1.0, l.line), |b, (i, k)| {
         let ends = k.ends.iter().map(|e| format!(".{e}")).collect::<Vec<_>>().join("  ");
         let r = row().w_full().py(9.0).gap(14.0).center_y().child(el().size(24.0, 24.0).pixels(picture(i))).child(col().grow(1.0).min_w(0.0).gap(3.0).child(l.label(k.name)).child(l.note(ends).wrap()));
         b.child(if i == 0 { r } else { r.border_sides([1.0, 0.0, 0.0, 0.0], l.line) })
     });
-    col().w_full().gap(26.0).child(section(l, "Explorer", setup)).child(section(l, "Kinds of file", [list]))
+    col().w_full().gap(26.0).child(section(l, "Opening files", setup(s, l))).child(section(l, "Kinds of file", [list]))
 }
 fn picture(i: usize) -> &'static rune::Pixels {
     static ALL: std::sync::OnceLock<Vec<rune::Pixels>> = std::sync::OnceLock::new();
@@ -123,7 +139,7 @@ fn picture(i: usize) -> &'static rune::Pixels {
 fn shortcuts(l: &Look) -> El {
     KEYS.iter().fold(col().w_full().gap(22.0), |body, (group, rows)| body.child(section(l, group, [
         rows.iter().enumerate().fold(col().w_full().px(16.0).py(4.0).radius(12.0).fill(l.panel).border(1.0, l.line), |b, (i, (what, keys))| {
-            let caps = keys.split('+').fold(row().gap(3.0), |r, k| r.child(row().h(20.0).px(6.0).center().radius(5.0).border(1.0, l.line).fill(l.raised).child(l.note(k))));
+            let caps = os::caps(keys).into_iter().fold(row().gap(3.0), |r, k| r.child(row().h(20.0).px(6.0).center().radius(5.0).border(1.0, l.line).fill(l.raised).child(l.note(k))));
             let r = row().w_full().h(36.0).center_y().child(l.label(*what).grow(1.0).min_w(0.0)).child(caps);
             b.child(if i == 0 { r } else { r.border_sides([1.0, 0.0, 0.0, 0.0], l.line) })
         })])))
@@ -161,13 +177,16 @@ pub fn dialog(s: &App, page: Panel, cx: &mut Cx<App>, l: &Look, layer: &mut Vec<
         rail = rail.child(title(l, "Settings").px(10.0).pt(8.0).pb(10.0))
             .child(row().w_full().pb(8.0).child(field(l, &s.set_q, "settings-q", "Search settings", |s| &mut s.set_q, |_, _| {}, |_, _| {}).grow(1.0)));
     }
+    let mut list = col().w_full().gap(2.0);
+    if let Some(i) = PAGES.iter().position(|p| p.0 == page).filter(|_| !searching) { list = list.child(el().key("pill").pin(Some(0.0), Some(0.0), Some(0.0), None).h(34.0).radius(8.0).fill(l.raised).border(1.0, l.line).offset(0.0, i as f32 * 36.0).offset_motion(SLIDE)); }
     for (p, name, i, _) in PAGES {
         let on = p == page && !searching;
         let mut r = row().key(format!("page-{name}")).hover_group().w_full().h(34.0).px(10.0).gap(10.0).center_y().radius(8.0).role("tab").label(name).checked(on).focusable(true).on_press(move |s: &mut App, _: &mut Tx| s.settings_page(p))
             .child(rune::icon(i, 16.0).color(if on { l.accent } else { l.muted }).group_color(if on { l.accent } else { l.text }));
         if !slim { r = r.child(l.label(name).color(if on { l.text } else { l.muted }).group_color(l.text)); } else { r = r.help(name); }
-        rail = rail.child(if on { r.fill(l.raised).border(1.0, l.line) } else { r.hover_fill(l.hover) });
+        list = list.child(if on { r } else { r.hover_fill(l.hover) });
     }
+    rail = rail.child(list);
     let name = PAGES.iter().find(|p| p.0 == page).map_or("Settings", |p| p.1);
     let body = if searching { found(s, l) } else { match page { Panel::Editor => editor(s, l), Panel::Notes => notes(s, l), Panel::Types => types(s, l), Panel::Keys => shortcuts(l), Panel::About => about(l), _ => appearance(s, cx, l) } };
     let head = row().w_full().h(56.0).pl(24.0).pr(14.0).center_y().border_sides([0.0, 0.0, 1.0, 0.0], l.line).child(strong(l, if searching { "Search" } else { name }, 15.0).grow(1.0))

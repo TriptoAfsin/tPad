@@ -1,6 +1,6 @@
-#![windows_subsystem = "windows"]
+#![cfg_attr(windows, windows_subsystem = "windows")]
 //! tPad: a fast, light notepad for notes, code and quick thoughts.
-mod app; mod assoc; mod files; mod fonts; mod icons; mod lang; mod store; mod textops; mod themes; mod ui;
+mod app; mod assoc; mod files; mod fonts; mod icons; mod lang; mod os; mod store; mod textops; mod themes; mod ui;
 use rune::{AppSpec, CpuFirst, Titlebar, WindowPlacement};
 use store::Frame;
 
@@ -12,7 +12,7 @@ fn main() {
     if !headless && !rune::single_instance(&id) { return; }
     let spec = AppSpec {
         min_size: Some((420.0, 320.0)),
-        families: ("Segoe UI Variable Text, Segoe UI", "Cascadia Mono, Consolas"),
+        families: (os::SANS, os::MONO),
         on_key: Some(|s: &mut app::App, e, tx| s.key(e, tx)),
         poll: Some(|s: &mut app::App, now, tx| s.poll(now, tx)),
         // States for `--snap out.png --scene name`, with TPAD_HOME pointing at sample notes.
@@ -40,8 +40,9 @@ fn main() {
         ],
         ..AppSpec::new("tPad", (960.0, 640.0), app::open, ui::view)
     };
-    rune::set_app_icon_resource(1);
-    let mut app = rune::App::new(spec).titlebar(Titlebar::new(ui::BAR))
+    #[cfg(windows)] rune::set_app_icon_resource(1);
+    #[cfg(target_os = "linux")] { let _ = rune::set_app_icon(include_bytes!("../../assets/tpad-128.png").to_vec()); }
+    let mut app = rune::App::new(spec).app_id(os::ID).titlebar(Titlebar::new(ui::BAR))
         // Drawn on the processor: as quick as the graphics card here, for a third of the memory.
         .cpu_first(CpuFirst::Only)
         // Starts moving at once on a notch instead of easing in.
@@ -52,7 +53,9 @@ fn main() {
             s.remember_frame(Frame { at, size, scale: p.scale, max: p.maximized }, tx);
             false
         })
-       .on_open_args(|s: &mut app::App, a, tx| s.open_args(a, tx))
+        .on_open_args(|s: &mut app::App, a, tx| s.open_args(a, tx))
+        // Finder and Linux desktops hand files over this way.
+        .on_open_files(|s: &mut app::App, files, tx| for f in files { s.open_path(f, tx) })
         .on_focus(|s, on, tx| if on { s.check_disk(tx) } else { s.flush() })
         .on_close(|s, _| s.finish()).on_quit(|s, _| s.finish());
     if !headless && let Some(f) = app::saved_frame() {

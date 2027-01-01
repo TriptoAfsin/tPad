@@ -237,7 +237,7 @@ impl App {
     /// F8: the two panes, or a file with its saved copy.
     pub fn compare_key(&mut self, tx: &mut Tx) {
         if self.compare.take().is_some() { return self.focus_editor(tx); }
-        if let Some(b) = self.set.beside { self.compare_with(b, tx) } else if self.cur().meta.dirty { self.compare_saved(tx) } else { self.say("Split the window with Ctrl+\\ to compare two notes, or right-click a tab", Some(tx)) }
+        if let Some(b) = self.set.beside { self.compare_with(b, tx) } else if self.cur().meta.dirty { self.compare_saved(tx) } else { self.say(format!("Split the window with {} to compare two notes, or right-click a tab", crate::os::keys("Ctrl+\\")), Some(tx)) }
     }
     pub fn focus_editor(&self, tx: &mut Tx) { tx.focus_when_shown(format!("ed-{}", self.active), false); }
     pub fn select(&mut self, id: u64, tx: &mut Tx) { self.show(id, tx); self.focus_editor(tx); }
@@ -634,6 +634,7 @@ impl App {
         if p == Panel::Types { self.types = crate::assoc::state(); }
         self.panel = Some(p);
     }
+    #[cfg(windows)]
     /// Adds tPad to Explorer's file types, or takes it out again.
     pub fn set_up_types(&mut self, tx: &mut Tx) {
         if self.types == crate::assoc::State::On { crate::assoc::remove(); } else if let Err(e) = crate::assoc::add() { self.say(format!("Couldn't set up file types: {e}"), Some(tx)); }
@@ -742,6 +743,12 @@ impl App {
         self.set.zoom = if by == 0.0 { 1.0 } else { ((self.set.zoom + by) * 10.0).round().clamp(5.0, 40.0) / 10.0 };
         self.mark(None, tx);
     }
+    /// A step larger or smaller for everything in the window.
+    pub fn resize_ui(&mut self, up: bool, tx: &mut Tx) {
+        let now = UI_SIZES.iter().position(|k| *k >= self.set.ui - 0.01).unwrap_or(UI_SIZES.len() - 1);
+        self.set.ui = UI_SIZES[if up { (now + 1).min(UI_SIZES.len() - 1) } else { now.saturating_sub(1) }];
+        self.mark(None, tx);
+    }
     pub fn font_size(&mut self, by: f32, tx: &mut Tx) { self.set.font_size = (self.set.font_size + by).clamp(9.0, 32.0); self.mark(None, tx); }
     pub fn toggle_fonts(&mut self, tx: &mut Tx) {
         self.font_list ^= true;
@@ -781,7 +788,7 @@ impl App {
         self.panel = None;
         self.open_path(&p, tx);
         self.use_theme_file(&p, tx);
-        self.say("Change a colour and press Ctrl+S to see it", Some(tx));
+        self.say(format!("Change a colour and press {} to see it", crate::os::keys("Ctrl+S")), Some(tx));
         self.focus_editor(tx);
     }
     pub fn theme(&self, system_dark: bool) -> &Theme {
@@ -888,7 +895,7 @@ impl App {
             Key::Function(11) => tx.toggle_full_screen(),
             Key::Function(3) => self.find_step(sh, tx),
             Key::Function(2) => self.rename_start(self.active, tx),
-            Key::Text(c) if m.alt && !m.cmd && c.eq_ignore_ascii_case("z") => { self.set.wrap ^= true; self.mark(None, tx) }
+            Key::Text(c) if m.alt && !m.cmd && (c.eq_ignore_ascii_case("z") || c == "\u{3a9}") => { self.set.wrap ^= true; self.mark(None, tx) }
             Key::Command(c) if !m.alt => match (c, sh) {
                 ('t', false) | ('n', false) => { self.new_note("", tx); }
                 ('t', true) => self.reopen(None, tx),
@@ -898,6 +905,8 @@ impl App {
                 ('s', s) => self.save(s, tx),
                 ('f', false) => self.open_find(false, tx),
                 ('h', false) => self.open_find(true, tx),
+                // Command+H never gets here on a Mac: it hides the app.
+                ('h', true) if crate::os::MAC => self.open_find(true, tx),
                 ('f', true) | ('h', true) | ('p', false) => self.toggle_panel(Panel::History, tx),
                 ('e', true) => { self.set.shelf ^= true; self.mark(None, tx) }
                 (',', _) => { let p = self.panel.filter(|p| *p != Panel::History).unwrap_or(Panel::Settings); self.toggle_panel(p, tx) },
@@ -931,19 +940,16 @@ impl App {
         for p in files { self.open_path(&p, tx); }
     }
 }
+pub const UI_SIZES: [f32; 8] = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
 pub fn editor(s: String) -> TextEdit { TextEdit::new(s).with_return_inserts_newline(true) }
 fn note(meta: Meta) -> Note { Note { meta, doc: editor(String::new()), loaded: false, temp: false, enc: Enc::Utf8, crlf: false, born: None, dying: None } }
 
 /// The local date and time as `2027-01-31 18:05`.
 pub fn date_time() -> String {
-    #[repr(C)] #[derive(Default)] struct SystemTime { year: u16, month: u16, _dow: u16, day: u16, hour: u16, minute: u16, _s: u16, _ms: u16 }
-    #[link(name = "kernel32")] unsafe extern "system" { fn GetLocalTime(t: *mut SystemTime); }
-    let mut t = SystemTime::default();
-    // SAFETY: GetLocalTime only fills the SYSTEMTIME it is given, and the struct has that layout.
-    unsafe { GetLocalTime(&mut t) };
+    let t = rune::LocalTime::at(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64));
     format!("{:04}-{:02}-{:02} {:02}:{:02}", t.year, t.month, t.day, t.hour, t.minute)
 }
-/// Whether Windows has a dictionary for a script's languages, such as Bangla's.
+/// Whether the system has a dictionary for a script's languages, such as Bangla's.
 fn has_dictionary(langs: &[&str]) -> bool {
     static HAVE: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     HAVE.get_or_init(rune::spell::languages).iter().any(|l| langs.contains(&l.split('-').next().unwrap_or(l)))
