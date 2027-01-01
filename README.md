@@ -127,3 +127,7 @@ Based on NotepadBlood by culuagrok, under the MIT licence in `blood/LICENSE`.
 [AGENTS.md](AGENTS.md) for coding agents
 
 Built with [Rune](https://github.com/anomalyco/rune).
+
+## Licence
+
+[MIT](LICENSE). The Blood build is based on NotepadBlood, also MIT, with its own notice in [blood/LICENSE](blood/LICENSE).
