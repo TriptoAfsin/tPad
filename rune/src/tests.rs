@@ -1,11 +1,13 @@
 //! Drives the real window tree headlessly: presses, keys, and what ends up on disk.
 use crate::icons as ic;
-use crate::{app::{App, MenuKind, Panel}, store::{Mode, Store}, ui};
+use crate::{app::{Answer, App, Group, MenuKind, Panel}, store::{Ask, EditRow, Mode, Store}, ui};
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use std::path::PathBuf;
 
 fn dir(n: &str) -> PathBuf { let d = std::env::temp_dir().join(format!("tpad-ui-{n}-{}", std::process::id())); let _ = std::fs::remove_dir_all(&d); d }
-fn start(d: &std::path::Path, files: Vec<PathBuf>) -> Runtime<App> {
+/// Most tests close tabs without being asked. Those about the question use `asking`.
+fn start(d: &std::path::Path, files: Vec<PathBuf>) -> Runtime<App> { let mut rt = asking(d, files); rt.state.set.ask = Ask::Never; rt }
+fn asking(d: &std::path::Path, files: Vec<PathBuf>) -> Runtime<App> {
     let mut rt = Runtime::new(App::new(Store::at(d), files), ui::view, (900.0, 600.0), Env { system_dark: false, scale: 1.0 });
     rt.poll = Some(|s, t, tx| s.poll(t, tx));
     rt.on_key = Some(|s, e, tx| s.key(e, tx));
@@ -84,6 +86,7 @@ fn body(rt: &Runtime<App>) -> String { rt.state.cur().doc.text.to_string() }
     let mid = width(&rt, second);
     assert!(mid > 0.0 && mid < full, "shrinking: {mid} of {full}");
     run(&mut rt, 20);
+    run(&mut rt, 10);
     assert!(rt.presented(&format!("tab-{second}")).is_none());
     for _ in 0..20 { press(&mut rt, Key::Command('t'), ctrl()); typed(&mut rt, "x"); }
     run(&mut rt, 30);
@@ -417,7 +420,7 @@ fn drag(rt: &mut Runtime<App>, key: &str, by: (f32, f32)) {
     let d = dir("undo-close");
     let mut rt = start(&d, vec![]);
     let n = several(&mut rt, &["a", "b", "c", "d"]);
-    rt.update(|s, tx| { s.select(n[1], tx); let all = s.others(n[1], false); s.close_many(all, tx) }); run(&mut rt, 30);
+    rt.update(|s, tx| { s.select(n[1], tx); let all = s.group(n[1], Group::Others); s.close_many(all, tx) }); run(&mut rt, 30);
     assert_eq!((order(&rt), rt.state.notice.as_ref().unwrap().text.as_str()), (vec![n[1]], "Closed 3 notes"));
     rt.click_by_role("button", "Undo"); run(&mut rt, 30);
     assert_eq!((order(&rt), rt.state.active, rt.state.closed.len()), (n.clone(), n[1], 0));
@@ -592,6 +595,162 @@ fn drag(rt: &mut Runtime<App>, key: &str, by: (f32, f32)) {
     assert!(rt.state.set.on_top, "kept for next time");
     rt.click("on-top"); run(&mut rt, 4);
     assert!(!rt.state.set.on_top);
+    rt.state.finish();
+    std::fs::remove_dir_all(&d).unwrap();
+}
+#[test] fn closing_asks_and_every_answer_does_what_it_says() {
+    let d = dir("ask");
+    std::fs::create_dir_all(&d).unwrap();
+    let f = d.join("a.txt");
+    std::fs::write(&f, "old").unwrap();
+    let (none, home) = (Mods::default(), d.join("home"));
+    let mut rt = asking(&home, vec![]);
+    press(&mut rt, Key::Command('w'), ctrl()); run(&mut rt, 20);
+    assert!(rt.state.asking.is_none(), "an empty note just closes");
+    typed(&mut rt, "hello"); let a = rt.state.active;
+    press(&mut rt, Key::Command('w'), ctrl()); run(&mut rt, 20);
+    assert!(rt.state.asking.is_some() && rt.state.closed.is_empty());
+    typed(&mut rt, "zz"); press(&mut rt, Key::Command('t'), ctrl());
+    assert_eq!((rt.state.live().count(), body(&rt).as_str()), (1, "hello"), "nothing works behind the question");
+    press(&mut rt, Key::Escape, none); run(&mut rt, 20);
+    assert!(rt.state.asking.is_none() && rt.state.active == a);
+    typed(&mut rt, "!"); assert_eq!(body(&rt), "hello!", "and typing goes on");
+    press(&mut rt, Key::Command('w'), ctrl()); run(&mut rt, 20);
+    press(&mut rt, Key::Enter, none); run(&mut rt, 20);
+    assert_eq!(rt.state.closed.len(), 1, "Enter closes, and it's in history");
+    typed(&mut rt, "q"); assert_eq!(body(&rt), "q", "the next note takes the typing"); press(&mut rt, Key::Backspace, none);
+    // A file with edits: saved, or kept in history with the file left alone.
+    rt.update(|s, tx| s.open_path(&f, tx)); run(&mut rt, 4); typed(&mut rt, "new ");
+    press(&mut rt, Key::Command('w'), ctrl()); run(&mut rt, 20);
+    rt.click("ask-close"); run(&mut rt, 20);
+    assert!(rt.state.asking.is_none());
+    assert_eq!((std::fs::read_to_string(&f).unwrap().as_str(), rt.state.closed.len()), ("old", 2));
+    press(&mut rt, Key::Command('t'), Mods { shift: true, ..ctrl() }); run(&mut rt, 20);
+    assert_eq!(body(&rt), "new old", "the edits are still there");
+    press(&mut rt, Key::Command('w'), ctrl()); run(&mut rt, 20);
+    press(&mut rt, Key::Enter, none); run(&mut rt, 20);
+    assert_eq!((std::fs::read_to_string(&f).unwrap().as_str(), rt.state.closed.len()), ("new old", 2));
+    // Changed by another program meanwhile: it stays open, and neither version is lost.
+    rt.update(|s, tx| s.open_path(&f, tx)); typed(&mut rt, "mine "); let id = rt.state.active;
+    std::fs::write(&f, "theirs").unwrap();
+    press(&mut rt, Key::Command('w'), ctrl()); run(&mut rt, 20); press(&mut rt, Key::Enter, none); run(&mut rt, 20);
+    assert_eq!((rt.state.active, std::fs::read_to_string(&f).unwrap().as_str(), rt.state.notice.as_ref().unwrap().fixes.len()), (id, "theirs", 2));
+    // A private note: kept, or gone.
+    for keep in [true, false] {
+        press(&mut rt, Key::Command('t'), ctrl()); typed(&mut rt, "secret"); let id = rt.state.active;
+        rt.update(|s, tx| s.set_temp(id, true, tx));
+        press(&mut rt, Key::Command('w'), ctrl()); run(&mut rt, 20);
+        rt.click(if keep { "ask-yes" } else { "ask-close" }); run(&mut rt, 20);
+        assert_eq!(rt.state.closed.iter().any(|m| m.id == id), keep);
+    }
+    // "Don't ask again" is remembered, and files still ask.
+    press(&mut rt, Key::Command('t'), ctrl()); typed(&mut rt, "x");
+    press(&mut rt, Key::Command('w'), ctrl()); run(&mut rt, 20);
+    rt.click("ask-less"); run(&mut rt, 20);
+    rt.state.finish();
+    let mut rt = asking(&home, vec![]);
+    assert_eq!(rt.state.set.ask, Ask::Files);
+    press(&mut rt, Key::Command('t'), ctrl()); typed(&mut rt, "y");
+    press(&mut rt, Key::Command('w'), ctrl()); run(&mut rt, 20);
+    assert!(rt.state.asking.is_none());
+    rt.update(|s, tx| { s.select(id, tx); s.close_ask(vec![id], tx) });
+    assert_eq!(rt.state.asking.as_ref().unwrap().files, 1);
+    rt.state.finish();
+    std::fs::remove_dir_all(&d).unwrap();
+}
+#[test] fn saving_many_files_on_close_writes_each_ones_own_text() {
+    let d = dir("save-many");
+    std::fs::create_dir_all(&d).unwrap();
+    let f: Vec<PathBuf> = (0..7).map(|i| d.join(format!("{i}.txt"))).collect();
+    for (i, f) in f.iter().enumerate() { std::fs::write(f, format!("file {i}")).unwrap(); }
+    let mut rt = start(&d.join("home"), f.clone());
+    for id in order(&rt) { rt.update(|s, tx| s.select(id, tx)); typed(&mut rt, "+"); }
+    rt.state.finish();
+    // After a restart only the active one is in memory.
+    let mut rt = asking(&d.join("home"), vec![]); rt.state.set.ask = Ask::Files;
+    let all = order(&rt);
+    rt.update(|s, tx| s.close_ask(all, tx)); run(&mut rt, 20);
+    assert_eq!(rt.state.asking.as_ref().unwrap().files, 7);
+    rt.update(|s, tx| s.answer(Answer::Save, tx)); run(&mut rt, 30);
+    for (i, f) in f.iter().enumerate() { assert_eq!(std::fs::read_to_string(f).unwrap().replace('+', ""), format!("file {i}")); assert!(std::fs::read_to_string(f).unwrap().contains('+')); }
+    assert_eq!((rt.state.live().count(), rt.state.closed.len()), (1, 7));
+    rt.state.finish();
+    std::fs::remove_dir_all(&d).unwrap();
+}
+#[test] fn the_tab_menu_closes_groups_and_leaves_pinned_ones() {
+    let d = dir("groups");
+    let mut rt = start(&d, vec![]);
+    let n = several(&mut rt, &["a", "b", "c", "d", "e"]);
+    rt.update(|s, tx| s.pin(n[0], tx)); run(&mut rt, 20);
+    let of = |rt: &Runtime<App>, g| rt.state.group(n[2], g);
+    assert_eq!((of(&rt, Group::Left), of(&rt, Group::Right), of(&rt, Group::Others), of(&rt, Group::All)), (vec![n[1]], vec![n[3], n[4]], vec![n[1], n[3], n[4]], n[1..].to_vec()));
+    let menu = |rt: &mut Runtime<App>, id: u64, name: &str| {
+        let [x, y, w, h] = rt.presented(&format!("tab-{id}")).unwrap().0;
+        rt.secondary_down(x + w * 0.4, y + h * 0.5); rt.secondary_up(x + w * 0.4, y + h * 0.5); run(rt, 20);
+        rt.click_by_role("menuitem", name); run(rt, 30);
+    };
+    menu(&mut rt, n[2], "Close to the left"); assert_eq!(order(&rt), [n[0], n[2], n[3], n[4]]);
+    menu(&mut rt, n[3], "Close to the right"); assert_eq!(order(&rt), [n[0], n[2], n[3]]);
+    menu(&mut rt, n[3], "Close all but pinned"); assert_eq!((order(&rt), rt.state.active), (vec![n[0]], n[0]));
+    rt.click_by_role("button", "Undo"); run(&mut rt, 30); assert_eq!(order(&rt), [n[0], n[2], n[3]]);
+    rt.update(|s, tx| s.pin(n[0], tx)); run(&mut rt, 20);
+    menu(&mut rt, n[0], "Close all"); assert_eq!((rt.state.live().count(), body(&rt).as_str()), (1, ""), "a fresh note is left");
+    rt.state.finish();
+    std::fs::remove_dir_all(&d).unwrap();
+}
+#[test] fn the_next_close_button_comes_to_the_pointer() {
+    let d = dir("hold");
+    let mut rt = start(&d, vec![]);
+    let n = several(&mut rt, &["a", "b", "c", "d", "e"]);
+    run(&mut rt, 30);
+    let x = |rt: &Runtime<App>, k: String| rt.presented(&k).unwrap().0;
+    let (w, was) = (x(&rt, format!("tab-{}", n[0]))[2], x(&rt, format!("x-{}", n[1])));
+    let (px, py) = (was[0] + was[2] * 0.5, was[1] + was[3] * 0.5);
+    for (gone, next) in [(1, 2), (2, 3)] {
+        rt.pointer_move(px, py); rt.pointer_down(px, py); rt.pointer_up(px, py); run(&mut rt, 30);
+        assert!(rt.state.live().all(|m| m.meta.id != n[gone]));
+        let now = x(&rt, format!("x-{}", n[next]));
+        assert!((now[0] - was[0]).abs() < 1.0, "{now:?} should be at {was:?}");
+    }
+    assert!((x(&rt, format!("tab-{}", n[0]))[2] - w).abs() < 0.1);
+    rt.pointer_move(px, 300.0); run(&mut rt, 30);
+    assert!(x(&rt, format!("tab-{}", n[0]))[2] > w + 1.0, "they spread out once the pointer leaves");
+    rt.state.finish();
+    std::fs::remove_dir_all(&d).unwrap();
+}
+#[test] fn a_new_tab_stays_in_sight_in_a_full_row() {
+    let d = dir("insight");
+    let mut rt = start(&d, vec![]);
+    let n = several(&mut rt, &["a"; 14]);
+    let seen = |rt: &Runtime<App>, id: u64| { let ([x, _, w, _], [l, _, r, _]) = (rt.presented(&format!("tab-{id}")).unwrap().0, rt.presented("tabs").unwrap().0); x > l - 1.0 && x + w < l + r + 1.0 };
+    assert!(seen(&rt, n[13]));
+    rt.update(|s, tx| s.select(n[0], tx)); run(&mut rt, 60);
+    assert!(seen(&rt, n[0]), "and so does one picked from history");
+    rt.state.finish();
+    std::fs::remove_dir_all(&d).unwrap();
+}
+#[test] fn the_right_click_menu_can_be_changed() {
+    let d = dir("menu-own");
+    let mut rt = start(&d, vec![]);
+    typed(&mut rt, "hello"); rt.state.cur_mut().doc.set_selection(0, 5); run(&mut rt, 2);
+    let (none, sh) = (Mods::default(), Mods { shift: true, ..Mods::default() });
+    press(&mut rt, Key::Command(','), ctrl()); run(&mut rt, 20);
+    rt.update(|s, _| s.panel = Some(Panel::Menu)); run(&mut rt, 20);
+    rt.click_by_role("radio", "Rows"); rt.click("part-Change case"); run(&mut rt, 4);
+    press(&mut rt, Key::Escape, none); run(&mut rt, 20);
+    press(&mut rt, Key::Function(10), sh); run(&mut rt, 20);
+    assert!(rt.find_by_role("menuitem", "Change case").is_err() && rt.find_by_role("menuitem", "Copy as").is_ok());
+    rt.click_by_role("menuitem", "Cut"); run(&mut rt, 20);
+    assert_eq!(body(&rt), "");
+    rt.state.finish();
+    let mut rt = start(&d, vec![]);
+    assert_eq!((rt.state.set.menu_edit, rt.state.set.menu_hide.clone()), (EditRow::Rows, vec!["Change case".to_string()]));
+    // With everything taken out there is still a way back.
+    rt.update(|s, _| { s.set.menu_edit = EditRow::Hidden; s.set.menu_hide = ui::MENU_PARTS.iter().map(|x| x.to_string()).collect() });
+    press(&mut rt, Key::Function(10), sh); run(&mut rt, 20);
+    rt.click_by_role("menuitem", "Customise this menu"); run(&mut rt, 20);
+    rt.click("menu-reset"); run(&mut rt, 4);
+    assert!(rt.state.set.menu_hide.is_empty() && rt.state.set.menu_edit == EditRow::Icons);
     rt.state.finish();
     std::fs::remove_dir_all(&d).unwrap();
 }

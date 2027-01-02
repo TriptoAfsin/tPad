@@ -23,7 +23,7 @@ const MENUS: &[(&str, &[(&str, &str, Do)])] = &[
         ("Save to file", "Ctrl+S", |s, tx| s.save(false, tx)),
         ("Save as\u{2026}", "Ctrl+Shift+S", |s, tx| s.save(true, tx)),
         ("Print\u{2026}", "", |s, tx| s.print(tx)), LINE,
-        ("Close note", "Ctrl+W", |s, tx| s.close(s.active, tx)),
+        ("Close note", "Ctrl+W", |s, tx| s.close_ask(vec![s.active], tx)),
         ("Reopen closed note", "Ctrl+Shift+T", |s, tx| s.reopen(None, tx))]),
     ("Edit", &[
         ("Find\u{2026}", "Ctrl+F", |s, tx| s.open_find(false, tx)),

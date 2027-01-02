@@ -2,16 +2,17 @@
 use super::*;
 
 /// A section, its name and picture, and what the search box finds in it.
-const PAGES: [(Panel, &str, &Icon, &[&str]); 7] = [
+const PAGES: [(Panel, &str, &Icon, &[&str]); 8] = [
     (Panel::Settings, "Appearance", &ic::SUN, &["Mode: System, Light or Dark", "Light theme", "Dark theme", "Accent colour", "New theme (JSON)", "Themes folder", "Tabs or shelf", "Interface size", "Spacing", "Compact mode", "Menu bar"]),
     (Panel::Editor, "Editor", &ic::CASE, &["Font", "Text size", "Zoom", "Word wrap", "Line numbers", "Check spelling", "Status bar", "File size", "File path", "Tab width", "Tabs or spaces", "Scrolling"]),
     (Panel::Window, "Window", &ic::TOP, &["Always on top", "Show or hide from anywhere", "Global shortcut"]),
-    (Panel::Notes, "Notes", &ic::NOTE, &["Where notes are saved", "Notes folder", "Clear history", "Reopen closed notes"]),
+    (Panel::Menu, "Right-click menu", &ic::LINES, &["Customise the right-click menu", "Cut, copy and paste as rows", "Context menu"]),
+    (Panel::Notes, "Notes", &ic::NOTE, &["Where notes are saved", "Notes folder", "Clear history", "Reopen closed notes", "Ask before closing a tab"]),
     (Panel::Types, "File types", &ic::FOLDER, &["Open files with tPad", "Open with", "Default app for text files", "File icons"]),
     (Panel::Keys, "Shortcuts", &ic::KEYS, &["Keyboard shortcuts"]),
     (Panel::About, "About", &ic::INFO, &["Version", "Source code", "Report a problem", "Licence"]),
 ];
-fn strong(l: &Look, s: &str, size: f32) -> El { text(s.to_string()).font(TextStyle { size, weight: 600.0, line_height: size * 1.4, ..l.k.ty.body }).color(l.text) }
+pub fn strong(l: &Look, s: &str, size: f32) -> El { text(s.to_string()).font(TextStyle { size, weight: 600.0, line_height: size * 1.4, ..l.k.ty.body }).color(l.text) }
 fn title(l: &Look, s: &str) -> El { strong(l, s, 14.0) }
 fn section(l: &Look, name: &str, body: impl IntoIterator<Item = El>) -> El {
     body.into_iter().fold(col().w_full().gap(10.0).child(title(l, name)), |c, e| c.child(e))
@@ -47,10 +48,27 @@ fn parts(s: &App, l: &Look) -> El {
     let mut now = s.set.status.clone();
     store::StatusBar::PARTS.iter().fold(row().key("status-parts").w_full().flex_wrap().gap(8.0), |r, (name, part)| {
         let (on, part) = (*part(&mut now), *part);
-        r.child(row().key(format!("part-{name}")).hover_group().h(32.0).pl(9.0).pr(12.0).gap(7.0).center_y().radius(8.0).border(1.0, if on { l.accent } else { l.line }).fill(l.panel).hover_fill(l.hover).press_scale(0.97)
-            .role("checkbox").checked(on).label(*name).focusable(true).on_press(move |s: &mut App, tx: &mut Tx| { *part(&mut s.set.status) ^= true; s.mark_settings(tx) })
-            .child(rune::icon(if on { &ic::TICK } else { &ic::PLUS }, 14.0).color(if on { l.accent } else { l.muted })).child(l.label(*name).color(if on { l.text } else { l.muted }).group_color(l.text)))
+        r.child(chip(l, name, on, move |s| *part(&mut s.set.status) ^= true))
     })
+}
+/// The rows of the right-click menu, each a chip that leaves it in or takes it out.
+fn menu_parts(s: &App, l: &Look) -> El {
+    MENU_PARTS.iter().filter(|n| **n != "Print" || os::PRINTS).fold(row().key("menu-parts").w_full().flex_wrap().gap(8.0), |r, name| {
+        let on = !s.set.menu_hide.iter().any(|h| h == name);
+        r.child(chip(l, name, on, move |s| if on { s.set.menu_hide.push(name.to_string()) } else { s.set.menu_hide.retain(|h| h != name) }))
+    })
+}
+fn chip(l: &Look, name: &'static str, on: bool, f: impl Fn(&mut App) + 'static) -> El {
+    row().key(format!("part-{name}")).hover_group().h(32.0).pl(9.0).pr(12.0).gap(7.0).center_y().radius(8.0).border(1.0, if on { l.accent } else { l.line }).fill(l.panel).hover_fill(l.hover).press_scale(0.97)
+        .role("checkbox").checked(on).label(name).focusable(true).on_press(move |s: &mut App, tx: &mut Tx| { f(s); s.mark_settings(tx) })
+        .child(rune::icon(if on { &ic::TICK } else { &ic::PLUS }, 14.0).color(if on { l.accent } else { l.muted })).child(l.label(name).color(if on { l.text } else { l.muted }).group_color(l.text))
+}
+fn right_click(s: &App, l: &Look) -> El {
+    let all = s.set.menu_hide.is_empty() && s.set.menu_edit == EditRow::Icons;
+    col().w_full().gap(26.0)
+        .child(section(l, "Cut, copy, paste and select all", [card(l, &ic::CUT, "Shown as", "A row of icons at the top, or ordinary rows with their shortcuts.", Some(choice(l, "menu-edit", &[("Icons", s.set.menu_edit == EditRow::Icons, |s| s.set.menu_edit = EditRow::Icons), ("Rows", s.set.menu_edit == EditRow::Rows, |s| s.set.menu_edit = EditRow::Rows), ("Hidden", s.set.menu_edit == EditRow::Hidden, |s| s.set.menu_edit = EditRow::Hidden)])))]))
+        .child(section(l, "Everything else", [l.note("Press one to take it out of the menu, or put it back. Each still shows up only where it can be used, such as on selected text.").wrap(), menu_parts(s, l)]))
+        .children((!all).then(|| row().child(words(l, "Back to the usual menu", "menu-reset", |s, tx| { s.set.menu_hide.clear(); s.set.menu_edit = EditRow::Icons; s.mark_settings(tx) }))))
 }
 /// A theme as a small window wearing it.
 fn theme_card(l: &Look, th: &Theme, on: bool, dark: bool) -> El {
@@ -129,6 +147,9 @@ fn notes(s: &App, l: &Look) -> El {
         .child(section(l, "Saving", [
             card(l, &ic::CHECK, "Saved as you type", "A moment after you pause, on this computer only. You never have to press save.", None),
             card(l, &ic::FOLDER, "Notes folder", "One plain text file for each note.", Some(open))]))
+        .child(section(l, "Closing a tab", [
+            card(l, &ic::CLOSE, "Ask first", match s.set.ask { store::Ask::Notes => "For every note that isn't saved as a file, and for files with unsaved changes.", store::Ask::Files => "Only for files with unsaved changes, and private notes.", store::Ask::Never => "Never. Notes go to history, and private notes are gone." },
+                Some(choice(l, "ask", &[("Notes", s.set.ask == store::Ask::Notes, |s| s.set.ask = store::Ask::Notes), ("Files", s.set.ask == store::Ask::Files, |s| s.set.ask = store::Ask::Files), ("Never", s.set.ask == store::Ask::Never, |s| s.set.ask = store::Ask::Never)])))]))
         .child(section(l, "History", [
             card(l, &ic::HISTORY, "Closed notes", closed, clear),
             card(l, &ic::GHOST, "Private notes", "Right-click a note and choose \u{201c}Don't remember this note\u{201d}. It is never written to disk.", None)]))
@@ -220,7 +241,7 @@ pub fn dialog(s: &App, page: Panel, cx: &mut Cx<App>, l: &Look, layer: &mut Vec<
     }
     rail = rail.child(list);
     let name = PAGES.iter().find(|p| p.0 == page).map_or("Settings", |p| p.1);
-    let body = if searching { found(s, l) } else { match page { Panel::Editor => editor(s, l), Panel::Notes => notes(s, l), Panel::Window => window(s, l), Panel::Types => types(s, l), Panel::Keys => shortcuts(l), Panel::About => about(l), _ => appearance(s, cx, l) } };
+    let body = if searching { found(s, l) } else { match page { Panel::Editor => editor(s, l), Panel::Notes => notes(s, l), Panel::Window => window(s, l), Panel::Menu => right_click(s, l), Panel::Types => types(s, l), Panel::Keys => shortcuts(l), Panel::About => about(l), _ => appearance(s, cx, l) } };
     let head = row().w_full().h(56.0).pl(24.0).pr(14.0).center_y().border_sides([0.0, 0.0, 1.0, 0.0], l.line).child(strong(l, if searching { "Search" } else { name }, 15.0).grow(1.0))
         .child(l.icon(&ic::CLOSE, "Close settings", "Esc", false, move |s, tx| s.toggle_panel(page, tx)).key("settings-close"));
     // Keyed by section, so each one starts at its top and rises in.

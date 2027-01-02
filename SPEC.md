@@ -8,7 +8,7 @@ the end. **The Rust one is tPad** (decided 2 January 2027). Blood is parked unti
 ## Promises
 
 1. **Instant.** You can type within 100 ms of launch.
-2. **Never loses text.** Everything typed is on disk within 1 second, also after a crash. No save prompt for notes.
+2. **Never loses text.** Everything typed is on disk within 1 second, also after a crash. Closing a tab asks first, but only so nothing closes by accident: the note is saved either way.
 3. **Quiet.** No AI, no account, no telemetry, no network access at all. "Search Google" hands the text to your browser, only when you click it.
 
 ## Features
@@ -21,6 +21,7 @@ Every item has an ID so each build can be checked against it.
 | N1 | Ctrl+T or Ctrl+N opens a new tab, which is a new note. No name, no dialog |
 | N2 | Notes save themselves. The title is the first non-empty line until you rename it |
 | N3 | Closing a tab keeps the note in history. Ctrl+Shift+T brings the last one back |
+| N10 | Closing a tab with text asks first. A note: Close, Save as, or Don't ask again. A file with unsaved changes: Save or Don't save, and its edits stay in history. A private note: Keep in history or Close. Settings > Notes picks Notes, Files or Never |
 | N4 | History searches the full text of every open and closed note |
 | N5 | On start, the tabs, the active tab and the caret position come back |
 | N6 | "Don't remember this note": kept in memory only, never written to disk, gone when closed |
@@ -99,9 +100,10 @@ and the whole menu works from the keyboard: Shift+F10 or the Menu key opens it, 
 | R9 | No selection | Insert date and time, Language, Comment lines, Open recent, Print, Pin, Don't remember this note |
 | R11 | On a misspelled word | Up to five suggestions, Add to dictionary |
 | R12 | On a selection | Search Google for the text, opened in the default browser |
-| R10 | On a tab | Rename, Pin, Duplicate, Copy path, Show in Explorer, Open beside, Compare with current note, Compare with saved file, Close, Close others, Close to the right |
+| R10 | On a tab | Rename, Pin, Duplicate, Copy path, Show in Explorer, Open beside, Compare with current note, Compare with saved file, Close, Close others, Close to the right, Close to the left, Close all (pinned ones stay), New note, Reopen closed note |
 | R14 | On a closed note in the shelf | Reopen, Delete for good |
 | R13 | On the page | Compare with clipboard, Compare with saved file |
+| R15 | Settings > Right-click menu | Cut, copy, paste and select all as icons, as rows, or hidden. Every other row can be taken out |
 
 Convert never replaces text when the input is invalid. It says what is wrong and where.
 
@@ -116,7 +118,7 @@ Convert never replaces text when the input is invalid. It says what is wrong and
 | L17 | Keys that show or hide tPad from any program, while it is running. Off at first, three to pick from |
 | L18 | The taskbar button's right-click list has New note and the eight latest open notes (Windows) |
 | L3 | Actions are icon buttons with a tooltip that names the action and its shortcut |
-| L4 | Opening a tab grows it in, closing shrinks it out and its neighbours slide over. Menus, dialogs and the view switch have short transitions |
+| L4 | Opening a tab grows it in, closing shrinks it out and its neighbours slide over, all on one 200 ms curve, as in Chrome. After a click on a close button the tabs keep their width until the pointer leaves, so the next close button is under it. Right-click menus fade in. Menus, dialogs and the view switch have short transitions |
 | L6 | A file tab with edits that Ctrl+S hasn't written shows a dot. So does a note for the moment before it is autosaved |
 | L7 | The page is a rounded card on the window's frame. The frame carries the tabs, the shelf and the status bar |
 | L8 | Settings is one dialog with a list of sections (Appearance, Editor, Window, Notes, File types, Shortcuts, About) and a search box. Find and replace is a floating dialog that lists the matches and leaves the page lit |

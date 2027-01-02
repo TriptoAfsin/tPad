@@ -58,7 +58,15 @@ pub struct Settings { pub mode: Mode, pub light: String, pub dark: String, pub a
     /// Above every other window. And the keys that show or hide tPad from anywhere, empty for none.
     pub on_top: bool, pub hotkey: String,
     /// Files opened or saved, the latest first.
-    pub recent: Vec<PathBuf> }
+    pub recent: Vec<PathBuf>,
+    /// When closing a tab asks first, how the right-click menu shows cut, copy and paste, and the rows taken out of it.
+    pub ask: Ask, pub menu_edit: EditRow, pub menu_hide: Vec<String> }
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+pub enum Ask { /// For every note with text that isn't saved as a file.
+    #[default] Notes, /// Only when edits to a file, or a private note, would be left behind.
+    Files, Never }
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+pub enum EditRow { #[default] Icons, Rows, Hidden }
 /// What the bar at the bottom shows. With nothing picked there is no bar.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
@@ -71,7 +79,7 @@ impl StatusBar {
     pub fn any(&self) -> bool { let mut s = self.clone(); Self::PARTS.iter().any(|p| *p.1(&mut s)) }
 }
 impl Default for Settings {
-    fn default() -> Self { Settings { mode: Mode::System, light: "Light".into(), dark: "tFiles".into(), accent: String::new(), beside: None, beside_left: false, split: 0.5, wrap: true, numbers: false, spell: true, speed_up: true, shelf: false, menu_bar: false, compact: false, tab: 4, tabs: false, on_top: false, hotkey: String::new(), recent: vec![], status: StatusBar::default(), zoom: 1.0, ui: 1.0, font: crate::os::FONT.into(), font_size: 14.0, frame: None } }
+    fn default() -> Self { Settings { mode: Mode::System, light: "Light".into(), dark: "tFiles".into(), accent: String::new(), beside: None, beside_left: false, split: 0.5, wrap: true, numbers: false, spell: true, speed_up: true, shelf: false, menu_bar: false, compact: false, tab: 4, tabs: false, on_top: false, hotkey: String::new(), recent: vec![], ask: Ask::Notes, menu_edit: EditRow::Icons, menu_hide: vec![], status: StatusBar::default(), zoom: 1.0, ui: 1.0, font: crate::os::FONT.into(), font_size: 14.0, frame: None } }
 }
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
 #[serde(default)]

@@ -4,7 +4,8 @@ use rune_kit::diff::{DiffMode, DiffState, FileDiff};
 use rune::{FileDialogOptions, Key, KeyEvent, LaunchArgs, TextEdit, Tx};
 use std::{collections::{HashMap, HashSet}, ops::Range, path::{Path, PathBuf}, sync::mpsc, time::Duration};
 
-pub const ANIM: f64 = 0.16;
+/// How long a tab takes to open or close, as in Chrome.
+pub const ANIM: f64 = 0.2;
 
 pub struct Note {
     pub meta: Meta,
@@ -38,7 +39,15 @@ pub struct Dragging { pub id: u64, pub by: f32 }
 pub struct Spelling { pub range: Range<usize>, pub word: String, pub fixes: Vec<String> }
 pub struct OpenMenu { pub at: (f32, f32), pub kind: MenuKind, pub sub: Option<&'static str>, pub link: Option<String>, pub spelling: Option<Spelling> }
 #[derive(Clone, Copy, PartialEq)]
-pub enum Panel { History, Window, Settings, Editor, Notes, Types, Keys, About }
+pub enum Panel { History, Window, Menu, Settings, Editor, Notes, Types, Keys, About }
+#[derive(Clone, Copy, PartialEq)]
+pub enum Group { Others, Right, Left, All }
+/// What was answered to 'close this?'.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Answer { Save, Close, Cancel }
+/// The question before tabs close.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Asking { pub ids: Vec<u64>, pub files: usize, pub private: usize }
 #[derive(Clone, Copy, PartialEq)]
 pub enum Fix { Reload, KeepMine, BringBack }
 pub struct Notice { pub text: String, pub fixes: Vec<(&'static str, Fix)>, pub until: Option<f64> }
@@ -77,6 +86,13 @@ pub struct App {
     pub set: Settings,
     pub themes: Vec<Theme>,
     pub drag: Option<Dragging>,
+    pub asking: Option<Asking>,
+    /// A note that closes once the Save window has written it.
+    close_saved: Option<u64>,
+    /// How many tabs the row is laid out for while the pointer stays on it, so the next close button comes to the pointer.
+    pub hold: usize,
+    /// A new tab is opening at the end of the row until then, and stays in sight.
+    growing: f64,
     /// The window has the keyboard.
     pub focused: bool,
     /// The last notes closed together, with the order of the tabs and the active one before that.
@@ -131,7 +147,7 @@ const BIG: usize = 200_000;
 pub fn open() -> App {
     let store = Store::open();
     let ix = READ.lock().unwrap().take().unwrap_or_else(|| store.load());
-    let mut a = App::with(store, ix, std::env::args_os().skip(1).map(PathBuf::from).filter(|p| p.is_file()).collect());
+    let mut a = App::with(store, ix, std::env::args_os().skip(1).map(PathBuf::from).filter(|p| p.is_file() && !cfg!(feature = "snap")).collect());
     a.flags = std::env::args_os().skip(1).filter_map(|a| a.into_string().ok()).filter(|a| a.starts_with("--")).collect();
     a
 }
@@ -151,7 +167,7 @@ impl App {
     pub fn new(store: Store, open_first: Vec<PathBuf>) -> Self { let ix = store.load(); Self::with(store, ix, open_first) }
     fn with(store: Store, ix: Index, open_first: Vec<PathBuf>) -> Self {
         let mut a = App {
-            themes: themes::all(&store.dir.join("themes")).0, over: None, drag: None, focused: false, undo: None, doomed: None, ui_next: None, shown: vec![], flags: vec![],
+            themes: themes::all(&store.dir.join("themes")).0, over: None, drag: None, asking: None, close_saved: None, hold: 0, growing: 0.0, focused: false, undo: None, doomed: None, ui_next: None, shown: vec![], flags: vec![],
             store, notes: vec![], closed: vec![], active: ix.active, next: ix.next, set: ix.settings,
             wheel: WheelRun::default(), menu: None, panel: None, goto: None, rename: None, notice: None, find: Find::default(), query: TextEdit::new(""), texts: HashMap::new(), hits: vec![],
             clear_armed: false, pick: 0, fonts: vec![], font_list: false, font_q: TextEdit::new(""), accent_q: TextEdit::new(""), set_q: TextEdit::new(""), types: crate::assoc::State::Off, counts: Counts::default(), unspelled: HashMap::new(), compare: None, diff: DiffState::default(), column: false, counted: None, dirty: HashSet::new(), since: None, due: 0.0, writer: None,
@@ -284,6 +300,7 @@ impl App {
         self.put_away(id);
         self.find.seen = None;
         self.menu = None;
+        if !self.set.shelf { tx.scroll_into_view(self.tab_name(id)); }
         self.mark(None, tx);
         self.check_disk(tx);
     }
@@ -314,10 +331,50 @@ impl App {
             self.mark(Some(id), tx);
         }
         tx.wake_after(Duration::from_millis(1));
-        tx.scroll_to_x("tabs", 1e6);
         self.select(id, tx);
+        self.growing = tx.clock() + ANIM + 0.05;
         id
     }
+    /// Closes tabs, after asking when the settings say so.
+    pub fn close_ask(&mut self, ids: Vec<u64>, tx: &mut Tx) {
+        use store::Ask;
+        let text = |n: &Note| if n.loaded { !n.doc.text.trim().is_empty() } else { !n.meta.title.is_empty() };
+        let all: Vec<&Note> = self.live().filter(|n| ids.contains(&n.meta.id)).collect();
+        let files = all.iter().filter(|n| n.meta.dirty).count();
+        let private = all.iter().filter(|n| n.temp && text(n)).count();
+        let notes = all.iter().filter(|n| n.meta.path.is_none() && text(n)).count();
+        let ask = match self.set.ask { Ask::Notes => files + private + notes > 0, Ask::Files => files + private > 0, Ask::Never => false };
+        if !ask { return self.close_all(ids, tx); }
+        self.menu = None;
+        self.hold = 0;
+        self.asking = Some(Asking { ids, files, private });
+        tx.focus_when_shown("ask-yes", false);
+    }
+    fn close_all(&mut self, ids: Vec<u64>, tx: &mut Tx) { if let [id] = ids[..] { self.close(id, tx) } else { self.close_many(ids, tx) } }
+    pub fn answer(&mut self, a: Answer, tx: &mut Tx) {
+        let Some(q) = self.asking.take() else { return };
+        if a == Answer::Cancel { return self.focus_editor(tx); }
+        if a == Answer::Save {
+            let was = self.active;
+            for id in &q.ids {
+                let Some(i) = self.ix(*id) else { continue };
+                if self.notes[i].meta.dirty {
+                    // Shown first: that loads its text, and a warning is then about the note on screen.
+                    self.show(*id, tx);
+                    self.save(false, tx);
+                    // Another program changed the file, or it can't be written. Nothing closes until that is settled.
+                    if self.cur().meta.dirty { return self.focus_editor(tx); }
+                } else if self.notes[i].temp && q.files == 0 { self.set_temp(*id, false, tx); }
+            }
+            if let [id] = q.ids[..] && q.files + q.private == 0 { self.select(id, tx); self.close_saved = Some(id); return self.save(true, tx); }
+            self.show(was, tx);
+        }
+        self.close_all(q.ids, tx);
+    }
+    /// Closes this kind of note without asking from now on.
+    pub fn ask_less(&mut self, tx: &mut Tx) { self.set.ask = store::Ask::Files; self.answer(Answer::Close, tx); }
+    /// A close button in the row of tabs. The others keep their width until the pointer leaves.
+    pub fn close_here(&mut self, id: u64, tx: &mut Tx) { self.hold = self.hold.max(self.live().count()); self.close_ask(vec![id], tx); }
     pub fn close(&mut self, id: u64, tx: &mut Tx) {
         let Some(i) = self.ix(id) else { return };
         if self.notes[i].dying.is_some() { return; }
@@ -377,6 +434,12 @@ impl App {
     }
     pub fn close_many(&mut self, ids: Vec<u64>, tx: &mut Tx) {
         let (order, active) = (self.live().map(|n| n.meta.id).collect(), self.active);
+        // To a note that stays first, or each one closing would load and show the next.
+        if ids.contains(&active) {
+            let at = self.live().position(|n| n.meta.id == active).unwrap_or(0);
+            let next = self.live().enumerate().filter(|(_, n)| !ids.contains(&n.meta.id)).min_by_key(|(i, _)| i.abs_diff(at)).map(|(_, n)| n.meta.id);
+            match next { Some(id) => self.select(id, tx), None => { self.new_note("", tx); } }
+        }
         for id in &ids { self.close(*id, tx); }
         // Empty notes are gone, and there is nothing of them to bring back.
         let ids: Vec<u64> = ids.into_iter().filter(|id| self.closed.iter().any(|m| m.id == *id)).collect();
@@ -431,9 +494,10 @@ impl App {
         let Some(at) = self.live().position(|n| n.meta.id == self.active) else { return };
         if let Some(to) = if back { at.checked_sub(1) } else { Some(at + 1) } { self.move_note(self.active, to, tx); tx.scroll_into_view(self.tab_name(self.active)); }
     }
-    pub fn others(&self, id: u64, right_only: bool) -> Vec<u64> {
+    /// The tabs around this one that a 'close' row means. Pinned ones are never among them.
+    pub fn group(&self, id: u64, which: Group) -> Vec<u64> {
         let at = self.live().position(|n| n.meta.id == id).unwrap_or(0);
-        self.live().enumerate().filter(|(i, n)| n.meta.id != id && !n.meta.pinned && (!right_only || *i > at)).map(|(_, n)| n.meta.id).collect()
+        self.live().enumerate().filter(|(i, n)| !n.meta.pinned && match which { Group::Others => *i != at, Group::Right => *i > at, Group::Left => *i < at, Group::All => true }).map(|(_, n)| n.meta.id).collect()
     }
     pub fn pin(&mut self, id: u64, tx: &mut Tx) {
         let Some(i) = self.ix(id) else { return };
@@ -575,6 +639,7 @@ impl App {
             self.focus_editor(tx);
             hit = true;
         }
+        if now < self.growing && !self.set.shelf { tx.scroll_to_x("tabs", 1e6); tx.wake_after(Duration::from_millis(4)); }
         for n in &mut self.notes { if n.born.is_some_and(|b| now > b) { n.born = None; hit = true; } }
         let before = self.notes.len();
         self.notes.retain(|n| n.dying.is_none_or(|d| now < d + ANIM));
@@ -718,7 +783,10 @@ impl App {
         let n = self.cur_mut();
         n.crlf = files::is_crlf(&s);
         n.enc = enc;
+        // The field on screen may have the keyboard already, and then nothing tells its new text so.
+        let typing = n.doc.focused;
         n.doc = editor(files::to_lf(&s));
+        n.doc.focused = typing;
         n.doc.set_caret(0);
         n.meta.title = store::first_line(&s);
         n.meta.lang = lang::from_name(&name).map(String::from);
@@ -727,6 +795,7 @@ impl App {
         self.recall(p);
         self.recount(id);
         self.mark(Some(id), tx);
+        self.focus_editor(tx);
     }
     /// Puts a file at the top of the recent ones.
     fn recall(&mut self, p: PathBuf) { self.set.recent.retain(|r| *r != p); self.set.recent.insert(0, p); self.set.recent.truncate(10); }
@@ -766,7 +835,7 @@ impl App {
         let o = FileDialogOptions { title: "Save as".into(), file_name: Some(name), ..Default::default() };
         tx.pick_save_file(o, move |s: &mut App, r, tx| match r {
             Ok(Some(h)) => if let Some(p) = h.path() { s.write_file(id, p.to_path_buf(), true, tx) },
-            Ok(None) => {}
+            Ok(None) => s.close_saved = None,
             Err(e) => s.say(format!("Couldn't show the Save window: {e}"), Some(tx)),
         });
     }
@@ -789,6 +858,7 @@ impl App {
                 if let Some(p) = p.clone() { self.recall(p); }
                 self.mark(Some(id), tx);
                 self.say(format!("Saved {name}"), Some(tx));
+                if self.close_saved.take() == Some(id) { self.close(id, tx); }
                 if let Some(p) = p && p.parent() == Some(self.themes_dir().as_path()) { self.use_theme_file(&p, tx); }
             }
             Err(e) => self.say(format!("Couldn't save {name}: {e}. The file on disk is unchanged"), None),
@@ -1093,7 +1163,7 @@ impl App {
             Key::Left | Key::Up | Key::Right | Key::Down => { let id = self.beside(matches!(e.key, Key::Left | Key::Up)); self.show(id, tx); self.cur_mut().doc.focused = false; tx.focus(self.tab_name(self.active), true) }
             Key::Enter => self.focus_editor(tx),
             Key::Text(ref s) if s == " " => self.focus_editor(tx),
-            Key::Delete => { self.close(self.active, tx); self.cur_mut().doc.focused = false; tx.focus(self.tab_name(self.active), true) }
+            Key::Delete => { self.close_ask(vec![self.active], tx); if self.asking.is_none() { self.cur_mut().doc.focused = false; tx.focus(self.tab_name(self.active), true) } }
             _ => return false,
         }
         true
@@ -1117,6 +1187,8 @@ impl App {
     /// Shortcuts that work wherever the focus is.
     pub fn key(&mut self, e: &KeyEvent, tx: &mut Tx) -> bool {
         let (m, sh) = (e.mods, e.mods.shift);
+        // The question comes first: no shortcut works behind it.
+        if self.asking.is_some() { if e.key == Key::Escape { self.answer(Answer::Cancel, tx); return true; } if e.key == Key::Enter { let q = self.asking.as_ref().unwrap(); let safe = q.files + q.private > 0; self.answer(if safe { Answer::Save } else { Answer::Close }, tx); return true; } return m.cmd || m.alt || matches!(e.key, Key::Function(_)); }
         match &e.key {
             Key::Escape if self.menu.is_some() => self.menu = None,
             Key::Escape if self.rename.is_some() => self.rename_end(false, tx),
@@ -1142,7 +1214,7 @@ impl App {
                 ('t', false) | ('n', false) => { self.new_note("", tx); }
                 ('t', true) => self.reopen(None, tx),
                 ('n', true) => { let s = self.cur().doc.selected().to_string(); self.new_note(&s, tx); }
-                ('w', false) => self.close(self.active, tx),
+                ('w', false) => self.close_ask(vec![self.active], tx),
                 ('o', false) => self.open_dialog(tx),
                 ('s', s) => self.save(s, tx),
                 ('f', false) => self.open_find(false, tx),

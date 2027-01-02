@@ -1,6 +1,6 @@
 //! How tPad looks. Every colour comes from the theme, every size from the constants here.
-use crate::{app::*, files, icons as ic, lang, os, store::{self, Mode}, textops as t, themes::Theme};
-use rune::{Anim, Color, Cx, El, Family, Icon, PointerPress, ScrollSpec, Spring, TextEdit, TextHighlight, TextStyle, Transition, Tx, col, el, row, text};
+use crate::{app::*, files, icons as ic, lang, os, store::{self, EditRow, Mode}, textops as t, themes::Theme};
+use rune::{Anim, Color, Curve, Cx, Easing, Effect, El, Family, Icon, PointerPress, ScrollSpec, Spring, SpringPair, TextEdit, TextHighlight, TextStyle, Transition, Tx, col, el, row, text};
 use rune_kit::diff::{DiffMode, DiffView};
 use rune_kit::{IndentStyle, ScrollBar, SplitPane, Dialog, DialogMetrics, CodeEditor, IconButton, IconButtonVariant, Kit, Menu, MenuEntry, MenuItem, PaletteSeed, Placement, SegmentedControl, Switch, TextInput, syntax::{Syntax, SyntaxTheme}};
 
@@ -28,11 +28,16 @@ const PAGE: f32 = 10.0;
 const TAB_MIN: f32 = 124.0;
 const SHELF: f32 = 232.0;
 const QUICK: Spring = Spring::new(0.16, 0.0);
+/// Tabs opening, closing and making room: Chrome's 200 ms and its ease-out, 1 - (1 - t)^2. Everything in the row moves on this one curve.
+fn glide() -> Anim { Curve::tween(ANIM as f32, Easing::cubic(1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0, 1.0)).into() }
 /// What the pointer lights fades in, and fades out a little slower. Set once on the root, so everything follows it.
 const WARM: Spring = Spring::new(0.12, 0.0);
 const COOL: Spring = Spring::new(0.2, 0.0);
 /// A highlight moving to another choice, and parts that fold open and shut.
 const SLIDE: Spring = Spring::new(0.22, 0.0);
+
+/// The rows of the right-click menu that settings can leave out.
+pub const MENU_PARTS: [&str; 16] = ["Search Google", "New note from selection", "Copy as", "Change case", "Lines", "Convert", "Markdown", "Comment lines", "Open recent", "Print", "Compare", "Insert date and time", "Language", "Pin note", "Don't remember this note", "Customise this menu"];
 
 pub struct Look { bg: Color, panel: Color, raised: Color, hover: Color, line: Color, text: Color, muted: Color, faint: Color, accent: Color, sel: Color, k: Kit, syn: SyntaxTheme }
 fn c(h: &str) -> Color { Color::srgb(u32::from_str_radix(&h[1..], 16).unwrap_or(0)) }
@@ -91,7 +96,10 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     if os::MAC { root = root.on_key_preview(|s: &mut App, e, tx| e.mods.alt && !e.mods.cmd && matches!(&e.key, rune::Key::Text(c) if c.eq_ignore_ascii_case("z") || c == "\u{3a9}") && s.key(e, tx)); }
     match s.panel { Some(Panel::History) => root = root.child(panel(s, cx, &l)), Some(page) => settings::dialog(s, page, cx, &l, &mut layer), None => {} }
     if s.find.open { root = root.child(find_box(s, cx, &l)); }
+    let under = layer.len();
     if let Some(m) = &s.menu { menu(s, m, &l, &mut layer); }
+    for e in layer.drain(under..).map(appear).collect::<Vec<_>>() { layer.push(e); }
+    if let Some(q) = &s.asking { ask(s, q, &l, &mut layer); }
     root.children(layer)
 }
 
@@ -100,13 +108,14 @@ fn title_bar(s: &App, cx: &mut Cx<App>, l: &Look) -> El {
     // Under the menu bar the whole row is free: the window's buttons are up there.
     let (left, right) = if menus_on(s) { (sizes(s).frame, sizes(s).frame) } else { let e = cx.chrome_insets(); (if e.leading > 0.0 { e.leading + sizes(s).frame } else { sizes(s).frame }, e.trailing.max(sizes(s).frame)) };
     cx.caption_color(l.text);
-    let n = s.live().count().max(1) as f32;
+    let count = s.live().count();
+    let n = count.max(s.hold).max(1) as f32;
     // Every tab is exactly this wide: they shrink together, then the row scrolls.
     let room = cx.window_width() - left - right - 5.0 * 32.0 - 32.0;
     let hidden = n * TAB_MIN > room;
     let room = if hidden { room - 52.0 } else { room };
     let w = (room / n).floor().clamp(TAB_MIN, TAB_MAX);
-    let mut bar = row().key("bar").w_full().h(sizes(s).bar).pl(left).pr(right).gap(4.0).center_y().fill(l.panel).window_drag();
+    let mut bar = row().key("bar").w_full().h(sizes(s).bar).pl(left).pr(right).gap(4.0).center_y().fill(l.panel).window_drag().on_hover_change(|s: &mut App, on, _| if !on { s.hold = 0 });
     bar = bar.child(if s.set.shelf { l.icon(&ic::TABS, "Show tabs", "Ctrl+Shift+E", false, flip) } else { l.icon(&ic::SHELF, "Show shelf", "Ctrl+Shift+E", false, flip) }.key("view"));
     if s.set.shelf {
         bar = bar.child(row().key("name").grow(1.0).min_w(0.0).h_full().px(8.0).center_y().window_drag().child(l.label(s.cur().title())).transition(Transition::opacity()));
@@ -115,9 +124,11 @@ fn title_bar(s: &App, cx: &mut Cx<App>, l: &Look) -> El {
         bar = bar.child(strip).child(l.icon(&ic::PLUS, "New note", "Ctrl+T", false, |s, tx| { s.new_note("", tx); }).key("new")).child(el().key("drag").grow(1.0).h_full().window_drag());
     }
     // Once tabs scroll out of sight: how many there are, and a way to all of them.
-    if hidden && !s.set.shelf {
-        bar = bar.child(row().key("all-notes").hover_group().h(26.0).px(8.0).gap(4.0).center_y().radius(6.0).border(1.0, l.line).hover_fill(l.hover).hover_border(l.faint).press_scale(0.97).role("button").label(format!("All {n} notes")).help(format!("All {n} notes ({})", os::keys("Ctrl+P"))).focusable(true)
-            .on_press(|s: &mut App, tx: &mut Tx| s.toggle_panel(Panel::History, tx)).child(l.note(format!("{n}")).group_color(l.text)).child(rune::icon(&ic::DOWN, 12.0).color(l.muted).group_color(l.text)));
+    if !s.set.shelf {
+        let chip = row().key("all-notes").w(48.0).center().hover_group().h(26.0).px(8.0).gap(4.0).center_y().radius(6.0).border(1.0, l.line).hover_fill(l.hover).hover_border(l.faint).press_scale(0.97).role("button").label(format!("All {n} notes")).help(format!("All {n} notes ({})", os::keys("Ctrl+P"))).focusable(true)
+            .on_press(|s: &mut App, tx: &mut Tx| s.toggle_panel(Panel::History, tx)).child(l.note(format!("{count}")).group_color(l.text)).child(rune::icon(&ic::DOWN, 12.0).color(l.muted).group_color(l.text));
+        // It makes and gives back its room along with the tabs.
+        bar = bar.child(row().key("all-room").animated_width(if hidden { 52.0 } else { 0.0 }, glide()).h_full().center_y().clip_x().opacity(if hidden { 1.0 } else { 0.0 }).motion(COOL).children(hidden.then(|| chip.ml(4.0))));
     }
     let (on, help) = (s.set.on_top, if s.set.on_top { "Stop keeping tPad on top" } else { "Keep tPad above other windows" });
     // In the accent colour while it's on, so it doesn't look like one of the panels beside it being open.
@@ -144,24 +155,25 @@ fn unsaved(s: &App, n: &Note, l: &Look) -> Option<El> {
     let what = if n.meta.dirty { &format!("Unsaved changes. {} saves the file.", os::keys("Ctrl+S")) } else if s.saving(n.meta.id) { "Saving" } else { return None };
     Some(el().key("unsaved").size(7.0, 7.0).radius(4.0).fill(l.accent).role("status").label(what).help(what))
 }
-fn closer(id: u64, l: &Look) -> El {
-    IconButton::new(&ic::CLOSE).variant(IconButtonVariant::GhostMuted).label("Close").side(22.0).on_press(move |s: &mut App, tx: &mut Tx| s.close(id, tx)).build(&l.k).key(format!("x-{id}")).help(format!("Close ({})", os::keys("Ctrl+W")))
+fn closer(id: u64, l: &Look, row: bool) -> El {
+    IconButton::new(&ic::CLOSE).variant(IconButtonVariant::GhostMuted).label("Close").side(22.0).on_press(move |s: &mut App, tx: &mut Tx| if row { s.close_here(id, tx) } else { s.close_ask(vec![id], tx) }).build(&l.k).key(format!("x-{id}")).help(format!("Close ({})", os::keys("Ctrl+W")))
 }
 fn tab(s: &App, n: &Note, w: f32, l: &Look) -> El {
     let (id, active) = (n.meta.id, n.meta.id == s.active && n.dying.is_none());
     let held = s.drag.is_some_and(|d| d.id == id);
-    let mut face = row().w(w - 6.0).h(sizes(s).tab).pl(12.0).pr(if n.meta.pinned { 12.0 } else { 5.0 }).gap(6.0).center_y().radius(7.0).fill(if active || held { l.raised } else { l.panel });
+    // As wide as the tab is at that moment, so an opening or closing one keeps its rounded shape.
+    let mut face = row().grow(1.0).min_w(0.0).clip_x().h(sizes(s).tab).pl(12.0).pr(if n.meta.pinned { 12.0 } else { 5.0 }).gap(6.0).center_y().radius(7.0).fill(if active || held { l.raised } else { l.panel });
     if active || held { face = face.border(1.0, l.line); } else { face = face.group_fill(l.hover); }
     if let Some(m) = marks(n, l) { face = face.child(m); }
     face = face.child(name(s, n, l, active));
     if let Some(d) = unsaved(s, n, l) { face = face.child(d); }
-    if !n.meta.pinned { face = face.child(closer(id, l).opacity(if active || s.over == Some(id) { 1.0 } else { 0.55 }).motion(QUICK)); }
+    if !n.meta.pinned { face = face.child(closer(id, l, true).opacity(if active || s.over == Some(id) { 1.0 } else { 0.55 }).motion(QUICK)); }
     let gone = n.born.is_some() || n.dying.is_some();
-    carried(s, id, w, false, row().key(format!("tab-{id}"))).hover_group().animated_width(if gone { 0.0 } else { w }, QUICK).h(sizes(s).bar).center_y().clip_x().opacity(if gone { 0.0 } else { 1.0 }).motion(QUICK)
+    carried(s, id, w, false, row().key(format!("tab-{id}"))).hover_group().animated_width(if gone { 0.0 } else { w }, glide()).h(sizes(s).bar).center_y().clip_x()
         .role("tab").label(n.title()).focusable(true).on_key(|s: &mut App, e, tx| s.tab_key(e, tx)).on_press(move |s: &mut App, tx: &mut Tx| s.select(id, tx)).on_double_press(move |s: &mut App, tx: &mut Tx| s.rename_start(id, tx))
-        .on_middle_press(move |s: &mut App, tx: &mut Tx| s.close(id, tx)).on_secondary_press(move |s: &mut App, p: PointerPress, _| s.open_menu((p.x, p.y), MenuKind::Tab(id)))
+        .on_middle_press(move |s: &mut App, tx: &mut Tx| s.close_here(id, tx)).on_secondary_press(move |s: &mut App, p: PointerPress, _| s.open_menu((p.x, p.y), MenuKind::Tab(id)))
         .on_hover_change(move |s: &mut App, on, _| if on { s.over = Some(id) } else if s.over == Some(id) { s.over = None })
-        .child(face).child(el().key("sep").w(1.0).h(16.0).ml(2.5).radius(0.5).fill(l.muted.alpha(0.45)).opacity(if separated(s, id) { 1.0 } else { 0.0 }).motion(QUICK))
+        .child(face).child(el().key("sep").w(1.0).h(16.0).ml(2.5).mr(2.5).radius(0.5).fill(l.muted.alpha(0.45)).opacity(if separated(s, id) { 1.0 } else { 0.0 }).motion(QUICK))
 }
 /// What lets a tab or a shelf row be dragged. The one held follows the pointer, and the others make room where it would land.
 fn carried(s: &App, id: u64, size: f32, down: bool, e: El) -> El {
@@ -193,10 +205,10 @@ fn shelf(s: &App, l: &Look) -> El {
             if let Some(m) = marks(n, l) { r = r.child(m); }
             r = r.child(name(s, n, l, active));
             if let Some(d) = unsaved(s, n, l) { r = r.child(d); }
-            if !n.meta.pinned { r = r.child(closer(id, l).group_opacity(if active { 1.0 } else { 0.55 }, 1.0)); }
-            list = list.child(carried(s, id, sizes(s).row, true, col().key(format!("row-{id}"))).hover_group().w_full().animated_height(if gone { 0.0 } else { sizes(s).row }, QUICK).clip_y().opacity(if gone { 0.0 } else { 1.0 }).motion(QUICK)
+            if !n.meta.pinned { r = r.child(closer(id, l, false).group_opacity(if active { 1.0 } else { 0.55 }, 1.0)); }
+            list = list.child(carried(s, id, sizes(s).row, true, col().key(format!("row-{id}"))).hover_group().w_full().animated_height(if gone { 0.0 } else { sizes(s).row }, glide()).clip_y().opacity(if gone { 0.0 } else { 1.0 }).motion(COOL)
                 .role("tab").label(n.title()).focusable(true).on_key(|s: &mut App, e, tx| s.tab_key(e, tx)).on_press(move |s: &mut App, tx: &mut Tx| s.select(id, tx)).on_double_press(move |s: &mut App, tx: &mut Tx| s.rename_start(id, tx))
-                .on_middle_press(move |s: &mut App, tx: &mut Tx| s.close(id, tx)).on_secondary_press(move |s: &mut App, p: PointerPress, _| s.open_menu((p.x, p.y), MenuKind::Tab(id))).child(r));
+                .on_middle_press(move |s: &mut App, tx: &mut Tx| s.close_ask(vec![id], tx)).on_secondary_press(move |s: &mut App, p: PointerPress, _| s.open_menu((p.x, p.y), MenuKind::Tab(id))).child(r));
         }
         let mut old: Vec<_> = s.closed.iter().collect();
         old.sort_by_key(|m| std::cmp::Reverse((m.closed, m.id)));
@@ -481,6 +493,41 @@ fn attempt(name: &str, f: fn(&str) -> Result<String, String>) -> MenuItem { item
 fn languages(s: &App) -> Vec<MenuItem> {
     lang::LANGS.iter().map(|x| item(x.1, "", move |s, tx| { s.cur_mut().meta.lang = Some(x.0.into()); s.mark_settings(tx); s.focus_editor(tx) }).radio(s.cur().lang() == x.0)).collect()
 }
+/// Menus fade in from a touch smaller, out of the pointer. The kit's own just appear.
+fn appear(e: El) -> El { e.transition(Transition { insertion: Effect::opacity(0.0), removal: Effect::opacity(0.0), springs: SpringPair::new(Spring::new(0.14, 0.0), Spring::new(0.12, 0.0)), ..Transition::identity() }) }
+/// The question before a tab closes.
+fn ask(s: &App, q: &Asking, l: &Look, layer: &mut Vec<El>) {
+    let one = if let [id] = q.ids[..] { s.ix(id).map(|i| &s.notes[i]) } else { None };
+    let n = q.ids.len();
+    let rest = n - q.files - q.private;
+    let (title, body) = match one {
+        Some(x) if q.files > 0 => (format!("Save changes to {}?", x.title()), "If you don't, the file stays as it was. tPad keeps your version in history.".to_string()),
+        Some(_) if q.private > 0 => ("Close this private note?".into(), "tPad isn't remembering it, so closing it deletes the text. You can keep it in history instead.".into()),
+        Some(x) => (format!("Close {}?", x.title()), format!("It isn't saved as a file. It stays in history, and {} brings it back.", os::keys("Ctrl+Shift+T"))),
+        None => {
+            let mut says = vec![];
+            if q.files > 0 { says.push(format!("{} unsaved changes.", if q.files == 1 { "1 file has".into() } else { format!("{} files have", q.files) })); }
+            if q.private > 0 { says.push(format!("{} deleted, because tPad isn't remembering {}.", if q.private == 1 { "1 private note is".into() } else { format!("{} private notes are", q.private) }, if q.private == 1 { "it" } else { "them" })); }
+            if rest > 0 { says.push(if q.files + q.private > 0 { "The rest stay in history.".into() } else { "They stay in history, and you can undo this.".into() }); }
+            (format!("Close {n} notes?"), says.join(" "))
+        }
+    };
+    let (save, close) = if q.files > 0 { (Some(if q.files > 1 { "Save all" } else { "Save" }), "Don't save") } else if q.private > 0 { (Some("Keep in history"), if n > 1 { "Close them" } else { "Close" }) } else if n == 1 { (Some("Save as\u{2026}"), "Close") } else { (None, "Close them") };
+    // Enter takes the answer that loses nothing.
+    let safe = q.files + q.private > 0;
+    let b = |name: &str, main: bool, a: Answer| {
+        let key = if main { "ask-yes" } else { match a { Answer::Cancel => "ask-cancel", Answer::Save => "ask-save", Answer::Close => "ask-close" } };
+        if !main { return words(l, name, key, move |s, tx| s.answer(a, tx)).h(32.0).px(14.0); }
+        row().key(key).h(32.0).px(14.0).center().radius(6.0).fill(l.accent).hover_fill(l.accent.mix(l.text, 0.12)).press_scale(0.97).role("button").label(name).focusable(true).on_press(move |s: &mut App, tx: &mut Tx| s.answer(a, tx)).child(l.label(name).color(l.k.c.text_contrast))
+    };
+    let mut foot = row().w_full().gap(8.0).center_y();
+    if !safe { foot = foot.child(words(l, "Don't ask again", "ask-less", |s, tx| s.ask_less(tx)).h(32.0)); }
+    foot = foot.child(el().grow(1.0)).child(b("Cancel", false, Answer::Cancel));
+    if safe { foot = foot.child(b(close, false, Answer::Close)); if let Some(t) = save { foot = foot.child(b(t, true, Answer::Save)); } }
+    else { if let Some(t) = save { foot = foot.child(b(t, false, Answer::Save)); } foot = foot.child(b(close, true, Answer::Close)); }
+    let inside = col().w_full().px(20.0).py(18.0).gap(8.0).child(settings::strong(l, &title, 15.0).wrap()).child(l.note(body).wrap()).child(el().h(8.0)).child(foot);
+    Dialog::alert("ask", title).header(false).open(true).width(460.0).fit().child(inside).on_close_tx(|s: &mut App, tx| s.answer(Answer::Cancel, tx)).build(&l.k, layer);
+}
 fn menu(s: &App, m: &OpenMenu, l: &Look, layer: &mut Vec<El>) {
     let mut b = Menu::new("menu").at(m.at.0, m.at.1).open(true).min_width(248.0).label("Menu").on_close_tx(|s: &mut App, tx| { s.menu = None; s.focus_editor(tx) });
     match m.kind {
@@ -488,6 +535,7 @@ fn menu(s: &App, m: &OpenMenu, l: &Look, layer: &mut Vec<El>) {
         MenuKind::Closed(id) => b = b.item(item("Reopen", "", move |s, tx| s.reopen(Some(id), tx))).separator().item(item("Delete for good", "", move |s, tx| s.delete_closed(id, tx))),
         MenuKind::Tab(id) => {
             let Some(n) = s.ix(id).map(|i| &s.notes[i]) else { return };
+            b = b.item(item("New note", "Ctrl+T", |s, tx| { s.new_note("", tx); })).separator();
             b = b.item(item("Rename", "F2", move |s, tx| s.rename_start(id, tx))).item(item(if n.meta.pinned { "Unpin" } else { "Pin" }, "Ctrl+Shift+P", move |s, tx| s.pin(id, tx))).item(item("Duplicate", "Ctrl+Shift+D", move |s, tx| s.duplicate(id, tx)));
             if let Some(p) = n.meta.path.clone() {
                 let q = p.clone();
@@ -496,9 +544,13 @@ fn menu(s: &App, m: &OpenMenu, l: &Look, layer: &mut Vec<El>) {
             b = b.separator().item(item("Open beside", "", move |s, tx| s.open_beside(id, tx)));
             if id != s.active { b = b.item(item("Compare with current note", "", move |s, tx| s.compare_with(id, tx))); }
             if id == s.active && n.meta.dirty { b = b.item(item("Compare with saved file", "F8", |s, tx| s.compare_saved(tx))); }
-            b = b.separator().item(item("Close", "Ctrl+W", move |s, tx| s.close(id, tx)));
-            if !s.others(id, false).is_empty() { b = b.item(item("Close others", "", move |s, tx| { let v = s.others(id, false); s.close_many(v, tx) })); }
-            if !s.others(id, true).is_empty() { b = b.item(item(if s.set.shelf { "Close those below" } else { "Close to the right" }, "", move |s, tx| { let v = s.others(id, true); s.close_many(v, tx) })); }
+            b = b.separator().item(item("Close", "Ctrl+W", move |s, tx| s.close_ask(vec![id], tx)));
+            let (right, left) = if s.set.shelf { ("Close those below", "Close those above") } else { ("Close to the right", "Close to the left") };
+            let all = if s.live().any(|n| n.meta.pinned) { "Close all but pinned" } else { "Close all" };
+            for (name, key, g) in [("Close others", 'o', Group::Others), (right, 'r', Group::Right), (left, 'l', Group::Left), (all, 'a', Group::All)] {
+                if !s.group(id, g).is_empty() { b = b.item(item(name, "", move |s, tx| { let v = s.group(id, g); s.close_ask(v, tx) }).access_key(key)); }
+            }
+            if !s.closed.is_empty() { b = b.separator().item(item("Reopen closed note", "Ctrl+Shift+T", |s, tx| s.reopen(None, tx)).access_key('e')); }
         }
         MenuKind::Editor => b = editor_menu(s, m, l, b),
     }
@@ -514,43 +566,51 @@ fn editor_menu(s: &App, m: &OpenMenu, l: &Look, mut b: Menu) -> Menu {
         let w = sp.word.clone();
         b = b.item(item("Add to dictionary", "", move |s, tx| { rune::spell::learn(&w); s.focus_editor(tx) })).separator();
     }
-    let top = |i, name: &str, keys: &str, f: fn(&mut App, &mut Tx)| l.icon(i, name, keys, false, move |s, tx| { s.menu = None; f(s, tx); s.focus_editor(tx) }).key(name.to_string());
-    let mut r = row().w_full().px(6.0).py(2.0).gap(4.0);
-    if some { r = r.child(top(&ic::CUT, "Cut", "Ctrl+X", |s, tx| s.cut(tx))).child(top(&ic::COPY, "Copy", "Ctrl+C", |s, tx| tx.copy(s.cur().doc.selected()))); }
-    r = r.child(top(&ic::PASTE, "Paste", "Ctrl+V", |s, tx| s.paste(tx)));
-    if any { r = r.child(top(&ic::ALL, "Select all", "Ctrl+A", |s, tx| { let d = &mut s.cur_mut().doc; let n = d.text.len(); d.set_selection(0, n); tx.request_poll() })); }
-    b = b.custom(r).separator();
+    let edit: Vec<(&'static Icon, &str, &str, char, fn(&mut App, &mut Tx))> = [
+        some.then_some((&ic::CUT, "Cut", "Ctrl+X", 't', (|s, tx| s.cut(tx)) as fn(&mut App, &mut Tx))), some.then_some((&ic::COPY, "Copy", "Ctrl+C", 'c', |s, tx| tx.copy(s.cur().doc.selected()))),
+        Some((&ic::PASTE, "Paste", "Ctrl+V", 'p', |s, tx| s.paste(tx))), any.then_some((&ic::ALL, "Select all", "Ctrl+A", 'a', |s, tx| { let d = &mut s.cur_mut().doc; let n = d.text.len(); d.set_selection(0, n); tx.request_poll() }))].into_iter().flatten().collect();
+    b = match s.set.menu_edit {
+        EditRow::Icons => b.custom(edit.into_iter().fold(row().w_full().px(6.0).py(2.0).gap(4.0), |r, (i, name, keys, _, f)| r.child(l.icon(i, name, keys, false, move |s, tx| { s.menu = None; f(s, tx); s.focus_editor(tx) }).key(name.to_string())))).separator(),
+        EditRow::Rows => edit.into_iter().fold(b, |b, (_, name, keys, key, f)| b.item(item(name, keys, move |s, tx| { f(s, tx); s.focus_editor(tx) }).access_key(key))).separator(),
+        EditRow::Hidden => b,
+    };
     if let Some(u) = m.link.clone() {
         let v = u.clone();
         b = b.item(item("Open link", "", move |s, tx| if tx.open_url(&u).is_err() { s.say("Couldn't open that link", Some(tx)) })).item(item("Copy link", "", move |_, tx| tx.copy(&*v))).separator();
     }
-    if some {
-        b = b.item(item("Search Google", "Ctrl+E", |s, tx| s.google(tx))).item(item("New note from selection", "Ctrl+Shift+N", |s, tx| { let t = s.cur().doc.selected().to_string(); s.new_note(&t, tx); }))
-            .item(sub(m, "Copy as", vec![
+    // Every row a person can leave out, by the name settings gives it. Groups with nothing left take no line.
+    let on = |name: &str| !s.set.menu_hide.iter().any(|h| h == name);
+    let mut groups: Vec<Vec<MenuItem>> = vec![vec![], vec![]];
+    let mut add = |group: usize, name: &str, when: bool, make: &dyn Fn() -> MenuItem| if when && on(name) { groups[group].push(make()) };
+    add(0, "Search Google", some, &|| item("Search Google", "Ctrl+E", |s, tx| s.google(tx)));
+    add(0, "New note from selection", some, &|| item("New note from selection", "Ctrl+Shift+N", |s, tx| { let t = s.cur().doc.selected().to_string(); s.new_note(&t, tx); }));
+    add(0, "Copy as", some, &|| sub(m, "Copy as", vec![
                 item("Code block", "Ctrl+Shift+C", |s, tx| { let n = s.cur(); let l = if n.prose() { "" } else { n.lang() }; tx.copy(t::code_block(n.doc.selected(), l)) }),
-                item("One line", "", |s, tx| tx.copy(t::one_line(s.cur().doc.selected()))), item("JSON string", "", |s, tx| tx.copy(t::json_string(s.cur().doc.selected())))]))
-            .item(sub(m, "Change case", vec![tool("UPPERCASE", false, |x| x.to_uppercase()).shortcut("Ctrl+Shift+U"), tool("lowercase", false, |x| x.to_lowercase()).shortcut("Ctrl+U"), tool("Title Case", false, t::title), tool("camelCase", false, t::camel), tool("snake_case", false, t::snake), tool("kebab-case", false, t::kebab)]));
-    }
-    if any {
-        b = b.item(sub(m, "Lines", vec![tool("Sort", true, t::sort), tool("Reverse", true, t::reverse), tool("Remove duplicates", true, t::dedupe), tool("Remove blank lines", true, t::drop_blank), tool("Trim line ends", true, t::trim_ends), tool("Join into one", true, t::join)]))
-            .item(sub(m, "Convert", vec![attempt("Format JSON", t::json_format).shortcut("Ctrl+Shift+J"), attempt("Minify JSON", t::json_minify), tool("Encode Base64", false, t::b64_encode), attempt("Decode Base64", t::b64_decode), tool("Encode for URL", false, t::url_encode), attempt("Decode from URL", t::url_decode)]));
-    }
-    if some {
-        return b.item(sub(m, "Markdown", vec![item("Bold", "Ctrl+B", |s, tx| s.wrap("**", tx)), item("Italic", "Ctrl+I", |s, tx| s.wrap("*", tx)), item("Code", "", |s, tx| s.wrap("`", tx)), item("Link", "Ctrl+K", |s, tx| s.link(tx)), tool("Quote", true, t::quote), tool("Checklist", true, t::checklist).shortcut("Ctrl+Enter")]));
-    }
-    if lang::comment(n.lang()).is_some() { b = b.item(item("Comment lines", "Ctrl+/", |s, tx| { s.comment(tx); s.focus_editor(tx) })); }
-    let recent = s.recent();
-    if !recent.is_empty() {
-        let mut all: Vec<MenuItem> = recent.into_iter().map(|(name, p)| item(name, "", move |s, tx| s.open_path(&p, tx))).collect();
+                item("One line", "", |s, tx| tx.copy(t::one_line(s.cur().doc.selected()))), item("JSON string", "", |s, tx| tx.copy(t::json_string(s.cur().doc.selected())))]));
+    add(0, "Change case", some, &|| sub(m, "Change case", vec![tool("UPPERCASE", false, |x| x.to_uppercase()).shortcut("Ctrl+Shift+U"), tool("lowercase", false, |x| x.to_lowercase()).shortcut("Ctrl+U"), tool("Title Case", false, t::title), tool("camelCase", false, t::camel), tool("snake_case", false, t::snake), tool("kebab-case", false, t::kebab)]));
+    add(0, "Lines", any, &|| sub(m, "Lines", vec![tool("Sort", true, t::sort), tool("Reverse", true, t::reverse), tool("Remove duplicates", true, t::dedupe), tool("Remove blank lines", true, t::drop_blank), tool("Trim line ends", true, t::trim_ends), tool("Join into one", true, t::join)]));
+    add(0, "Convert", any, &|| sub(m, "Convert", vec![attempt("Format JSON", t::json_format).shortcut("Ctrl+Shift+J"), attempt("Minify JSON", t::json_minify), tool("Encode Base64", false, t::b64_encode), attempt("Decode Base64", t::b64_decode), tool("Encode for URL", false, t::url_encode), attempt("Decode from URL", t::url_decode)]));
+    add(0, "Markdown", some, &|| sub(m, "Markdown", vec![item("Bold", "Ctrl+B", |s, tx| s.wrap("**", tx)), item("Italic", "Ctrl+I", |s, tx| s.wrap("*", tx)), item("Code", "", |s, tx| s.wrap("`", tx)), item("Link", "Ctrl+K", |s, tx| s.link(tx)), tool("Quote", true, t::quote), tool("Checklist", true, t::checklist).shortcut("Ctrl+Enter")]));
+    add(0, "Comment lines", !some && lang::comment(n.lang()).is_some(), &|| item("Comment lines", "Ctrl+/", |s, tx| { s.comment(tx); s.focus_editor(tx) }));
+    let (id, temp, recent) = (n.meta.id, n.temp, s.recent());
+    add(0, "Open recent", !some && !recent.is_empty(), &|| {
+        let mut all: Vec<MenuItem> = recent.iter().cloned().map(|(name, p)| item(name, "", move |s, tx| s.open_path(&p, tx))).collect();
         all.push(item("Clear this list", "", |s, tx| { s.set.recent.clear(); s.mark_settings(tx) }));
-        b = b.item(sub(m, "Open recent", all));
+        sub(m, "Open recent", all)
+    });
+    add(0, "Print", !some && any && os::PRINTS, &|| item("Print", "", |s, tx| s.print(tx)).access_key('t'));
+    add(0, "Compare", !some && any, &|| item("Compare with clipboard", "", |s, tx| s.compare_clipboard(tx)));
+    add(0, "Compare", !some && n.meta.dirty, &|| item("Compare with saved file", "F8", |s, tx| s.compare_saved(tx)));
+    add(0, "Insert date and time", !some, &|| item("Insert date and time", "F5", |s, tx| { let (a, z) = s.cur().doc.range(); s.edit(a..z, &date_time(), None, tx); s.focus_editor(tx) }));
+    add(0, "Language", !some, &|| sub(m, "Language", languages(s)));
+    add(1, "Pin note", !some, &|| item(if n.meta.pinned { "Unpin note" } else { "Pin note" }, "Ctrl+Shift+P", move |s, tx| s.pin(id, tx)));
+    add(1, "Don't remember this note", !some && n.meta.path.is_none(), &|| item(if temp { "Remember this note" } else { "Don't remember this note" }, "", move |s, tx| s.set_temp(id, !temp, tx)));
+    // Always there when the menu would be empty without it.
+    let empty = groups.iter().all(|g| g.is_empty()) && s.set.menu_edit == EditRow::Hidden;
+    if !some && on("Customise this menu") || empty { groups.push(vec![item("Customise this menu", "", |s, tx| if s.panel != Some(Panel::Menu) { s.toggle_panel(Panel::Menu, tx) }).access_key('u')]); }
+    for (i, g) in groups.into_iter().filter(|g| !g.is_empty()).enumerate() {
+        if i > 0 { b = b.separator(); }
+        b = g.into_iter().fold(b, |b, x| b.item(x));
     }
-    if any && os::PRINTS { b = b.item(item("Print", "", |s, tx| s.print(tx)).access_key('t')); }
-    let (id, temp) = (n.meta.id, n.temp);
-    if any { b = b.item(item("Compare with clipboard", "", |s, tx| s.compare_clipboard(tx))); }
-    if n.meta.dirty { b = b.item(item("Compare with saved file", "F8", |s, tx| s.compare_saved(tx))); }
-    b = b.item(item("Insert date and time", "F5", |s, tx| { let (a, z) = s.cur().doc.range(); s.edit(a..z, &date_time(), None, tx); s.focus_editor(tx) })).item(sub(m, "Language", languages(s)))
-        .separator().item(item(if n.meta.pinned { "Unpin note" } else { "Pin note" }, "Ctrl+Shift+P", move |s, tx| s.pin(id, tx)));
-    if n.meta.path.is_none() { b = b.item(item(if temp { "Remember this note" } else { "Don't remember this note" }, "", move |s, tx| s.set_temp(id, !temp, tx))); }
     b
 }

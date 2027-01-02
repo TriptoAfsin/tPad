@@ -45,6 +45,8 @@ rings and flat colours for 32 and below. Change the SVGs, then run `python scrip
 
 ## Motion
 
+The row of tabs moves on one curve, `glide()` in `ui.rs`: 200 ms, `1 - (1 - t)^2`, Chrome's own. Anything new in that row uses it too, or it drifts from the rest. Right-click menus fade in over 140 ms and don't scale or slide.
+
 Under 200 ms, and it never delays a key. Hover fades in over about 0.12 s and out over 0.2 s: the fill, the border and the ink together. Rust sets the
 timing once, on the root in `ui.rs`; Blood uses `fade_step` in `look.h`. Only things you can click react. Menu rows light at once, because you move
 through them quickly. Tabs grow in and shrink out. Dialogs and menus slide a few points. All of it is
