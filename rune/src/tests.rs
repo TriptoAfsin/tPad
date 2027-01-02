@@ -438,10 +438,10 @@ fn drag(rt: &mut Runtime<App>, key: &str, by: (f32, f32)) {
     let file = rt.state.active;
     rt.update(|s, tx| for id in [n[0], n[1], file] { s.close(id, tx) }); run(&mut rt, 30);
     rt.state.flush();
-    press(&mut rt, Key::Command('h'), Mods { shift: true, ..ctrl() }); run(&mut rt, 20);
-    if rt.state.panel != Some(Panel::History) { rt.update(|s, _| s.show_history()); run(&mut rt, 20); }
+    press(&mut rt, Key::Command('f'), Mods { shift: true, ..ctrl() }); run(&mut rt, 20);
+    assert!(rt.state.panel == Some(Panel::History));
     rt.click(&format!("del-{}", n[1])); run(&mut rt, 4);
-    assert_eq!(rt.state.closed.len(), 3, "the first press only asks");
+    assert_eq!((rt.state.closed.len(), rt.state.doomed), (3, Some(n[1])), "the first press only asks");
     rt.click(&format!("del-{}", n[1])); run(&mut rt, 4);
     rt.update(|s, tx| s.delete_closed(file, tx)); run(&mut rt, 4);
     assert_eq!(rt.state.closed.iter().map(|m| m.id).collect::<Vec<_>>(), [n[0]]);
