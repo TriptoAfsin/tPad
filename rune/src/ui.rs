@@ -2,7 +2,7 @@
 use crate::{app::*, files, icons as ic, lang, os, store::{self, Mode}, textops as t, themes::Theme};
 use rune::{Anim, Color, Curve, Cx, Easing, Effect, El, Family, Icon, PointerPress, ScrollSpec, Spring, SpringPair, TextEdit, TextHighlight, TextStyle, Transition, Tx, col, el, row, text};
 use rune_kit::diff::{DiffMode, DiffView};
-use rune_kit::{IndentStyle, ScrollBar, SplitPane, Dialog, DialogMetrics, CodeEditor, IconButton, IconButtonVariant, Kit, Menu, MenuEntry, MenuItem, PaletteSeed, Placement, SegmentedControl, Switch, TextInput, syntax::{Syntax, SyntaxTheme}};
+use rune_kit::{IndentStyle, ScrollBar, SplitPane, Dialog, DialogMetrics, CodeEditor, IconButton, IconButtonVariant, Kit, Menu, MenuEntry, MenuItem, PaletteSeed, Placement, SegmentedControl, Slider, Switch, TextInput, syntax::{Syntax, SyntaxTheme}};
 
 #[path = "settings.rs"]
 mod settings;

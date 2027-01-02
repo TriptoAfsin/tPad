@@ -28,7 +28,7 @@ fn main() {
             ("drag", |s| s.drag = Some(app::Dragging { id: s.notes[1].meta.id, by: 1.7 })), ("closed", |s| { s.notice = Some(app::Notice { text: "Closed 12 notes".into(), fixes: vec![("Undo", app::Fix::BringBack)], until: None }) }),
             ("pattern", |s| { s.find.open = true; s.find.replace = true; s.find.regex = true; s.find.q = rune::TextEdit::new("- \\[(.)\\]"); let n = s.cur().doc.text.len(); s.find.scope = Some((s.active, n / 3..n * 2 / 3, n)); s.refresh() }),
             ("history-delete", |s| { s.show_history(); s.doomed = s.closed.first().map(|m| m.id); }),
-            ("window", |s| { s.set.on_top = true; s.set.hotkey = desk::HOTKEYS[0].into(); s.panel = Some(app::Panel::Window) }),
+            ("window", |s| { s.set.on_top = true; s.set.opacity = 85; s.set.hotkey = desk::HOTKEYS[0].into(); s.panel = Some(app::Panel::Window) }),
             ("compact", |s| s.set.compact = true), ("compact-shelf", |s| { s.set.compact = true; s.set.shelf = true }),
             ("keys", |s| s.panel = Some(app::Panel::Keys)),
             ("about", |s| s.panel = Some(app::Panel::About)),

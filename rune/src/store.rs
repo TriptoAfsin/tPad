@@ -64,6 +64,8 @@ pub struct Settings { pub mode: Mode, pub light: String, pub dark: String, pub a
     pub tab: usize, pub tabs: bool,
     /// Above every other window. And the keys that show or hide tPad from anywhere, empty for none.
     pub on_top: bool, pub hotkey: String,
+    /// How solid the window is, in percent: 50 to 100.
+    pub opacity: u8,
     /// Files opened or saved, the latest first.
     pub recent: Vec<PathBuf>,
     /// When closing a tab asks first, and what the right-click menu holds.
@@ -100,7 +102,7 @@ impl StatusBar {
     pub fn any(&self) -> bool { let mut s = self.clone(); Self::PARTS.iter().any(|p| *p.1(&mut s)) }
 }
 impl Default for Settings {
-    fn default() -> Self { Settings { mode: Mode::System, light: "Light".into(), dark: "tFiles".into(), accent: String::new(), beside: None, beside_left: false, split: 0.5, wrap: true, numbers: false, spell: true, speed_up: true, shelf: false, menu_bar: false, compact: false, tab: 4, tabs: false, on_top: false, hotkey: String::new(), recent: vec![], ask: Ask::Notes, menu: MenuSet::default(), status: StatusBar::default(), bar: TabBar::default(), zoom: 1.0, ui: 1.0, font: crate::os::FONT.into(), font_size: 14.0, frame: None } }
+    fn default() -> Self { Settings { mode: Mode::System, light: "Light".into(), dark: "tFiles".into(), accent: String::new(), beside: None, beside_left: false, split: 0.5, wrap: true, numbers: false, spell: true, speed_up: true, shelf: false, menu_bar: false, compact: false, tab: 4, tabs: false, on_top: false, opacity: 100, hotkey: String::new(), recent: vec![], ask: Ask::Notes, menu: MenuSet::default(), status: StatusBar::default(), bar: TabBar::default(), zoom: 1.0, ui: 1.0, font: crate::os::FONT.into(), font_size: 14.0, frame: None } }
 }
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
 #[serde(default)]

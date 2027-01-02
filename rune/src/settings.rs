@@ -5,7 +5,7 @@ use super::*;
 const PAGES: [(Panel, &str, &Icon, &[&str]); 8] = [
     (Panel::Settings, "Appearance", &ic::SUN, &["Mode: System, Light or Dark", "Light theme", "Dark theme", "Accent colour", "New theme (JSON)", "Themes folder", "Tabs or shelf", "Interface size", "Spacing", "Compact mode", "Menu bar"]),
     (Panel::Editor, "Editor", &ic::CASE, &["Font", "Text size", "Zoom", "Word wrap", "Line numbers", "Check spelling", "Status bar", "File size", "File path", "Tab width", "Tabs or spaces", "Scrolling"]),
-    (Panel::Window, "Window", &ic::TOP, &["Always on top", "Tab bar buttons", "Show or hide from anywhere", "Global shortcut"]),
+    (Panel::Window, "Window", &ic::TOP, &["Always on top", "Opacity", "Transparency", "Tab bar buttons", "Show or hide from anywhere", "Global shortcut"]),
     (Panel::Menu, "Right-click menu", &ic::LINES, &["Customise the right-click menu", "Move, add and remove its rows", "Cut, copy and paste as icons or rows", "Context menu"]),
     (Panel::Notes, "Notes", &ic::NOTE, &["Where notes are saved", "Notes folder", "Clear history", "Reopen closed notes", "Ask before closing a tab"]),
     (Panel::Types, "File types", &ic::FOLDER, &["Open files with tPad", "Open with", "Default app for text files", "File icons"]),
@@ -127,9 +127,16 @@ fn window(s: &App, l: &Look) -> El {
             .on_press(move |s: &mut App, tx: &mut Tx| { s.set.hotkey = k.into(); crate::desk::hotkey(k); s.mark_settings(tx) }).child(l.label(name).color(if on { l.text } else { l.muted }).group_color(l.text)))
     });
     col().w_full().gap(26.0)
-        .child(section(l, "Window", [toggle(l, &ic::TOP, "Always on top", if cfg!(target_os = "linux") { "tPad stays above other windows. Some Wayland desktops don't allow it." } else { "tPad stays above other windows." }, s.set.on_top, |s| s.set.on_top ^= true)]))
+        .child(section(l, "Window", [toggle(l, &ic::TOP, "Always on top", if cfg!(target_os = "linux") { "tPad stays above other windows. Some Wayland desktops don't allow it." } else { "tPad stays above other windows." }, s.set.on_top, |s| s.set.on_top ^= true)].into_iter().chain(os::SEE_THROUGH.then(|| solid(s, l)))))
         .child(section(l, "Tab bar", [l.note("Which buttons sit at the end of the tab bar. The three dots are always there, and have all of them.").wrap(), bar_parts(s, l)]))
         .child(section(l, "Show or hide from anywhere", [l.note("These keys bring tPad to the front from any program, and put it away again. They work while tPad is open.").wrap(), keys]))
+}
+/// How see-through the window is. It changes while the slider moves.
+fn solid(s: &App, l: &Look) -> El {
+    let now = s.set.opacity.clamp(50, 100);
+    let slider = Slider::new("opacity", f32::from(now)).range(50.0..=100.0).step(1.0).keyboard_step(5.0).label("Opacity").hide_label().value_text(format!("{now}%")).width(150.0)
+        .on_change_tx(|s: &mut App, v, _, tx| { s.set.opacity = v.round().clamp(50.0, 100.0) as u8; s.mark_settings(tx) }).build(&l.k);
+    card(l, &ic::GLASS, "Opacity", "100% is solid. Lower it to see what's behind tPad.", Some(row().gap(12.0).center_y().child(slider).child(l.label(format!("{now}%")).w(38.0))))
 }
 fn show_folder(s: &mut App, d: &std::path::Path, tx: &mut Tx) { if tx.reveal_path(d).is_err() { s.say("Couldn't open the folder", Some(tx)) } }
 fn notes(s: &App, l: &Look) -> El {

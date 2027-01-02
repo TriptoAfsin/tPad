@@ -159,6 +159,7 @@ static READ: std::sync::Mutex<Option<Index>> = std::sync::Mutex::new(None);
 pub fn saved_frame() -> Option<crate::store::Frame> {
     let ix = Store::open().load();
     let f = ix.settings.frame;
+    crate::desk::opacity(ix.settings.opacity);
     *READ.lock().unwrap() = Some(ix);
     f
 }
@@ -570,7 +571,7 @@ impl App {
     }
     /// Edits that the writer hasn't been handed yet.
     pub fn saving(&self, id: u64) -> bool { self.dirty.contains(&id) && self.ix(id).is_some_and(|i| self.notes[i].meta.path.is_none()) }
-    pub fn mark_settings(&mut self, tx: &mut Tx) { crate::desk::on_top(self.set.on_top); self.mark(None, tx); }
+    pub fn mark_settings(&mut self, tx: &mut Tx) { crate::desk::on_top(self.set.on_top); crate::desk::opacity(self.set.opacity); self.mark(None, tx); }
     #[cfg(test)] pub fn waiting(&self, id: u64) -> Option<String> { self.flying.lock().unwrap().get(&id).map(|t| t.to_string()) }
     /// As if the disk hadn't got to this text yet.
     #[cfg(test)] pub fn wait_for_disk(&self, id: u64, text: &str) { self.flying.lock().unwrap().insert(id, text.into()); }

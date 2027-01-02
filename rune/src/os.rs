@@ -12,6 +12,8 @@ pub const SANS: &str = if WINDOWS { "Segoe UI Variable Text, Segoe UI" } else if
 pub const FONT: &str = if WINDOWS { "Cascadia Mono" } else if MAC { "Menlo" } else { "DejaVu Sans Mono" };
 pub const MONO: &str = if WINDOWS { "Cascadia Mono, Consolas" } else if MAC { "Menlo, Monaco, ui-monospace" } else { "DejaVu Sans Mono, Noto Sans Mono, Liberation Mono, ui-monospace" };
 /// Where tPad can print. Linux has no print window for plain text that tPad can use yet.
+/// Whether a window can be made see-through. Rune can't on Linux yet.
+pub const SEE_THROUGH: bool = WINDOWS || MAC;
 pub const PRINTS: bool = WINDOWS || MAC;
 pub const SHOW_FILE: &str = if WINDOWS { "Show in Explorer" } else if MAC { "Show in Finder" } else { "Show in folder" };
 

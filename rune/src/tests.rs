@@ -608,6 +608,21 @@ fn drag(rt: &mut Runtime<App>, key: &str, by: (f32, f32)) {
     rt.state.finish();
     std::fs::remove_dir_all(&d).unwrap();
 }
+#[test] fn the_window_can_be_see_through() {
+    if !crate::os::SEE_THROUGH { return; }
+    let d = dir("opacity");
+    let mut rt = start(&d, vec![]);
+    assert_eq!(rt.state.set.opacity, 100);
+    press(&mut rt, Key::Command(','), ctrl()); run(&mut rt, 20); rt.update(|s, _| s.panel = Some(Panel::Window)); run(&mut rt, 30);
+    let [x, y, w, h] = rt.presented("opacity").unwrap().0;
+    let at = |rt: &mut Runtime<App>, k: f32| { let p = (x + w * k, y + h * 0.5); rt.pointer_move(p.0, p.1); rt.pointer_down(p.0, p.1); rt.pointer_up(p.0, p.1); run(rt, 10); rt.state.set.opacity };
+    let mid = at(&mut rt, 0.5); assert!((70..=80).contains(&mid), "{mid}");
+    press(&mut rt, Key::Left, Mods::default()); run(&mut rt, 4); assert_eq!(rt.state.set.opacity, mid - 5);
+    assert_eq!(at(&mut rt, 0.001), 50, "never less than half");
+    rt.state.finish();
+    assert_eq!(start(&d, vec![]).state.set.opacity, 50, "kept for next time");
+    std::fs::remove_dir_all(&d).unwrap();
+}
 #[test] fn closing_asks_and_every_answer_does_what_it_says() {
     let d = dir("ask");
     std::fs::create_dir_all(&d).unwrap();

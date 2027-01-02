@@ -2,19 +2,26 @@
 //! Nothing here does anything in tests and pictures, which have no window.
 use crate::app::App;
 use rune::{AppHandle, ShortcutId, WindowHandle};
-use std::sync::{Mutex, OnceLock, atomic::{AtomicBool, Ordering}};
+use std::sync::{Mutex, OnceLock, atomic::{AtomicBool, AtomicU8, Ordering}};
 
 static APP: OnceLock<AppHandle<App>> = OnceLock::new();
 static WINDOW: Mutex<Option<WindowHandle>> = Mutex::new(None);
 static ON_TOP: AtomicBool = AtomicBool::new(false);
+/// How solid the window is, in percent.
+static SOLID: AtomicU8 = AtomicU8::new(100);
 static KEYS: Mutex<Option<ShortcutId>> = Mutex::new(None);
 
 pub fn install(app: rune::App<App>) -> rune::App<App> {
     let _ = APP.set(app.handle());
-    app.on_window(|w| { w.set_always_on_top(ON_TOP.load(Ordering::Relaxed)); *WINDOW.lock().unwrap() = Some(w.clone()); })
+    app.on_window(|w| { w.set_always_on_top(ON_TOP.load(Ordering::Relaxed)); let o = SOLID.load(Ordering::Relaxed); if o < 100 { w.set_opacity(f32::from(o) / 100.0, None); } *WINDOW.lock().unwrap() = Some(w.clone()); })
 }
 pub fn on_top(on: bool) {
     if ON_TOP.swap(on, Ordering::Relaxed) != on && let Some(w) = &*WINDOW.lock().unwrap() { w.set_always_on_top(on); }
+}
+/// Never under half, whatever the settings file says: a window nobody can see is a lost one.
+pub fn opacity(percent: u8) {
+    let p = percent.clamp(50, 100);
+    if SOLID.swap(p, Ordering::Relaxed) != p && let Some(w) = &*WINDOW.lock().unwrap() { w.set_opacity(f32::from(p) / 100.0, None); }
 }
 
 /// The choices in settings. Not Alt+Shift: that switches the keyboard's language on Windows.
