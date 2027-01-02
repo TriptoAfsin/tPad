@@ -13,7 +13,7 @@ Room for every thought. A fast, light notepad for notes, code and quick thoughts
 
 ## Description
 
-Press Ctrl+T, paste, carry on. There's no file name to think of and no "Save changes?" when you close it. Later, search every note you ever wrote, open or closed.
+Press Ctrl+T, paste, carry on. There's no file name to think of, and a note you close stays in history. Later, search every note you ever wrote, open or closed.
 
 tPad opens in a blink and stays out of your way. Your notes are plain text on your own computer. There is no account, no tracking and no AI.
 
@@ -29,7 +29,8 @@ Note: uninstalling the Store version also deletes its notes, as with every Store
 - Two notes side by side, and compare to see what changed
 - Thirteen themes, your own themes, accent colours, any font
 - Spell check with the languages installed in Windows
-- Sort and clean lines, format JSON, change case and more from the right-click menu
+- Sort and clean lines, format JSON, change case and more from a right-click menu you can arrange yourself
+- Keep tPad above other windows, make it see-through, or bring it up with a shortcut from any program
 - A shortcut for everything
 
 ## Search terms
@@ -38,7 +39,7 @@ notepad, notes, text editor, markdown, json, scratchpad, code
 
 ## Pictures
 
-From `docs/screens`: `tabs.png`, `shelf.png`, `menu.png`, `split.png`, `diff.png`, `history.png`, `settings.png`, `menu-bar.png`. All are 1920 pixels wide.
+From `docs/screens`: `tabs.png`, `shelf.png`, `menu.png`, `split.png`, `diff.png`, `history.png`, `settings-menu.png`, `menu-bar.png`. All are 1920 pixels wide.
 
 ## Age rating
 

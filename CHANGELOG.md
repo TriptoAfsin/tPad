@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 0.2.0
 
 - Closing a tab with text asks first. Choose when in Settings > Notes.
 - A tab's right-click menu has Close to the left, Close all, New note and Reopen closed note.
