@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 0.2.1
 
 - The mouse wheel moves along the tabs from anywhere in the tab bar, not only over the tabs.
 
