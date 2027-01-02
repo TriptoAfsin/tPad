@@ -120,6 +120,8 @@ fn title_bar(s: &App, cx: &mut Cx<App>, l: &Look, layer: &mut Vec<El>) -> El {
         bar = bar.child(row().key("name").grow(1.0).min_w(0.0).h_full().px(8.0).center_y().window_drag().child(l.label(s.cur().title())).transition(Transition::opacity()));
     } else {
         let strip = s.notes.iter().fold(row().key("tabs").scroll_edge_fade(20.0).scroll_x().scroll_x_wheel(true).shrink().min_w(0.0).center_y().role("tablist").transition(Transition::opacity()), |r, n| r.child(tab(s, n, w, l)));
+        // The wheel moves along the tabs from anywhere in the bar, not only over them.
+        bar = bar.on_wheel(|_: &mut App, e, tx| { tx.forward_wheel_event_to("tabs", e); true });
         bar = bar.child(strip).child(l.icon(&ic::PLUS, "New note", "Ctrl+T", false, |s, tx| { s.new_note("", tx); }).key("new")).child(el().key("drag").grow(1.0).h_full().window_drag());
     }
     // Once tabs scroll out of sight: how many there are, and a way to all of them.

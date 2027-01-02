@@ -1,5 +1,9 @@
 # Changelog
 
+## Next
+
+- The mouse wheel moves along the tabs from anywhere in the tab bar, not only over the tabs.
+
 ## 0.2.0
 
 - Closing a tab with text asks first. Choose when in Settings > Notes.

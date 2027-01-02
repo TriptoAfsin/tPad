@@ -936,6 +936,58 @@ fn page(rt: &Runtime<App>) -> f64 { rt.scroll_offset_f64(&ui::page_key(rt.state.
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// Where the row of tabs is, in points from its left end.
+fn along(rt: &Runtime<App>) -> f64 { rt.scroll_offset_f64("tabs").map_or(0.0, |o| o.0) }
+#[test] fn the_wheel_moves_along_the_tabs() {
+    let d = dir("tab-wheel");
+    let mut rt = start(&d, vec![]);
+    several(&mut rt, &["note"; 40]);
+    run(&mut rt, 60);
+    let turn = |rt: &mut Runtime<App>, key: &str, dy: f32| {
+        let ([x, y, w, h], from) = (rt.presented(key).unwrap_or_else(|| panic!("{key} is shown")).0, along(rt));
+        let (x, y) = (x + w / 2.0, y + h / 2.0);
+        rt.pointer_move(x, y);
+        for _ in 0..4 { let mut e = rune::WheelEvent::new(0.0, dy); (e.x, e.y, e.notch, e.ticks) = (x, y, true, Some(dy / 60.0)); rt.wheel_event(e); rt.frame(1.0 / 60.0); }
+        run(rt, 60);
+        along(rt) - from
+    };
+    let chosen = rt.state.active;
+    let over_tabs = turn(&mut rt, "tabs", 60.0); turn(&mut rt, "tabs", -60.0);
+    for key in ["tabs", "new", "all-notes", "history", "more"] {
+        let (left, right) = (turn(&mut rt, key, 60.0), turn(&mut rt, key, -60.0));
+        assert!(left < -100.0 && right > 100.0, "the wheel over {key} moved {left}, then {right}");
+        assert!((left - over_tabs).abs() < 2.0, "as far over {key} as over the tabs: {left}, {over_tabs}");
+    }
+    assert_eq!(rt.state.active, chosen, "the wheel only looks along the row");
+    let _ = std::fs::remove_dir_all(&d);
+}
+#[test] fn the_middle_button_closes_a_tab() {
+    let d = dir("middle");
+    let mut rt = asking(&d, vec![]);
+    rt.state.set.ask = Ask::Never;
+    let ids = several(&mut rt, &["one", "two", "three", "four", "five"]);
+    run(&mut rt, 60);
+    let middle = |rt: &mut Runtime<App>, key: String| {
+        let [x, y, w, h] = rt.presented(&key).unwrap_or_else(|| panic!("{key} is shown")).0;
+        let (x, y) = (x + w / 2.0, y + h / 2.0);
+        rt.pointer_move(x, y); rt.button_down(x, y, rune::PointerButton::Middle); rt.button_up(x, y, rune::PointerButton::Middle); run(rt, 60);
+    };
+    rt.update(|s, tx| s.select(ids[4], tx)); run(&mut rt, 30);
+    middle(&mut rt, format!("tab-{}", ids[0]));
+    assert!(!order(&rt).contains(&ids[0]) && rt.state.active == ids[4], "a tab in the background closes, and the note shown stays");
+    middle(&mut rt, format!("x-{}", ids[1]));
+    assert!(!order(&rt).contains(&ids[1]), "over its close button too");
+    middle(&mut rt, format!("tab-{}", ids[4]));
+    assert!(!order(&rt).contains(&ids[4]), "and the tab shown");
+    rt.update(|s, _| s.set.shelf = true); run(&mut rt, 60);
+    middle(&mut rt, format!("row-{}", ids[2]));
+    assert!(!order(&rt).contains(&ids[2]), "and a note in the shelf");
+    rt.update(|s, _| { s.set.shelf = false; s.set.ask = Ask::Notes }); run(&mut rt, 60);
+    middle(&mut rt, format!("tab-{}", ids[3]));
+    assert!(order(&rt).contains(&ids[3]) && rt.state.asking.is_some(), "a note with text still asks first");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 #[test] fn many_notes_can_be_picked_with_the_arrows() {
     let d = dir("many");
     let mut rt = start(&d, vec![]);

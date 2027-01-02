@@ -116,6 +116,7 @@ Convert never replaces text when the input is invalid. It says what is wrong and
 | L15 | Tabs and shelf rows are dragged into another order, or moved with Ctrl+Shift+PageUp/PageDown. Pinned ones keep to their own end |
 | L20 | The tab bar ends in History and three dots, which open a menu with Always on top, History, Settings, Customise the tab bar and About. Settings > Window picks which of Always on top, History and Settings get a button of their own |
 | L21 | Opacity, from 50% to 100% (solid, the usual), with a slider in Settings > Window. The whole window changes as the slider moves. Windows and macOS |
+| L22 | The mouse wheel moves along the tabs from anywhere in the tab bar. The middle button closes the tab or shelf note under it, asking first as the × does |
 | L16 | Always on top: the three dots, a button in the tab bar if you want one, Ctrl+Shift+A, the View menu or Settings. Remembered |
 | L17 | Keys that show or hide tPad from any program, while it is running. Off at first, three to pick from |
 | L18 | The taskbar button's right-click list has New note and the eight latest open notes (Windows) |
