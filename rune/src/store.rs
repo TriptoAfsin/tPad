@@ -58,7 +58,7 @@ pub struct Settings { pub mode: Mode, pub light: String, pub dark: String, pub a
     pub beside: Option<u64>, pub beside_left: bool, pub split: f32,
     pub wrap: bool, pub numbers: bool, pub spell: bool, pub speed_up: bool, pub shelf: bool, /// File, Edit and View above the tabs. Macs have theirs at the top of the screen.
     pub menu_bar: bool, /// Slimmer tabs, lists and bars.
-    pub compact: bool, pub status: StatusBar, pub zoom: f32, /// The size of the whole window's contents.
+    pub compact: bool, pub status: StatusBar, pub bar: TabBar, pub zoom: f32, /// The size of the whole window's contents.
     pub ui: f32, pub font: String, pub font_size: f32, pub frame: Option<Frame>,
     /// How many spaces Tab makes, or whether it types a tab character.
     pub tab: usize, pub tabs: bool,
@@ -80,6 +80,14 @@ impl Default for MenuSet { fn default() -> Self {
     let all = |v: &[&str]| v.iter().filter(|x| **x != "Print" || crate::os::PRINTS).map(|x| x.to_string()).collect();
     MenuSet { top: all(&["Cut", "Copy", "Paste", "Select all"]), rows: all(&["Search Google", "New note from selection", "Copy as", "Change case", "Lines", "Convert", "Markdown", "Comment lines", "Open recent", "Print", "Compare", "Insert date and time", "Language", "-", "Pin note", "Don't remember this note", "-", "Customise this menu"]) }
 } }
+/// The buttons at the end of the tab bar, before the three dots, which are always there and hold all of them.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct TabBar { pub history: bool, pub on_top: bool, pub settings: bool }
+impl Default for TabBar { fn default() -> Self { TabBar { history: true, on_top: false, settings: false } } }
+impl TabBar {
+    pub const PARTS: [(&str, fn(&mut TabBar) -> &mut bool); 3] = [("History", |b| &mut b.history), ("Always on top", |b| &mut b.on_top), ("Settings", |b| &mut b.settings)];
+}
 /// What the bar at the bottom shows. With nothing picked there is no bar.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
@@ -92,7 +100,7 @@ impl StatusBar {
     pub fn any(&self) -> bool { let mut s = self.clone(); Self::PARTS.iter().any(|p| *p.1(&mut s)) }
 }
 impl Default for Settings {
-    fn default() -> Self { Settings { mode: Mode::System, light: "Light".into(), dark: "tFiles".into(), accent: String::new(), beside: None, beside_left: false, split: 0.5, wrap: true, numbers: false, spell: true, speed_up: true, shelf: false, menu_bar: false, compact: false, tab: 4, tabs: false, on_top: false, hotkey: String::new(), recent: vec![], ask: Ask::Notes, menu: MenuSet::default(), status: StatusBar::default(), zoom: 1.0, ui: 1.0, font: crate::os::FONT.into(), font_size: 14.0, frame: None } }
+    fn default() -> Self { Settings { mode: Mode::System, light: "Light".into(), dark: "tFiles".into(), accent: String::new(), beside: None, beside_left: false, split: 0.5, wrap: true, numbers: false, spell: true, speed_up: true, shelf: false, menu_bar: false, compact: false, tab: 4, tabs: false, on_top: false, hotkey: String::new(), recent: vec![], ask: Ask::Notes, menu: MenuSet::default(), status: StatusBar::default(), bar: TabBar::default(), zoom: 1.0, ui: 1.0, font: crate::os::FONT.into(), font_size: 14.0, frame: None } }
 }
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
 #[serde(default)]

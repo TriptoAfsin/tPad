@@ -32,7 +32,7 @@ type Flying = std::sync::Arc<std::sync::Mutex<HashMap<u64, std::sync::Arc<str>>>
 enum Job { Text(u64, std::sync::Arc<str>), History(Vec<Meta>), Index(Box<Index>), Forget(u64), Done(mpsc::Sender<()>) }
 
 #[derive(Clone, PartialEq)]
-pub enum MenuKind { Editor, Tab(u64), Closed(u64), Language, Encoding, Ends }
+pub enum MenuKind { Editor, Tab(u64), Closed(u64), Language, Encoding, Ends, More }
 /// A tab being dragged, and how far the pointer has gone, in tabs.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Dragging { pub id: u64, pub by: f32 }

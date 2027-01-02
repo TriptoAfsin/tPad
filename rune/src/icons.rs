@@ -66,6 +66,7 @@ icons! {
     TRASH "trash" "M3 4.5H13M6.3 4.5V3.2A.7 .7 0 0 1 7 2.5H9A.7 .7 0 0 1 9.7 3.2V4.5M4.3 4.5L4.9 12.5A1 1 0 0 0 5.9 13.5H10.1A1 1 0 0 0 11.1 12.5L11.7 4.5M6.8 7V11M9.2 7V11"
     LEFT "left" "M13 3V13M10 8H3M5.5 5.5L3 8L5.5 10.5"
     CLOSEALL "closeall" "M3.5 3.5L9 9M9 3.5L3.5 9M12.8 6V11.3A1.5 1.5 0 0 1 11.3 12.8H6"
+    DOTS "dots" "M3.0 8A.5 .5 0 1 1 4.0 8A.5 .5 0 1 1 3.0 8M7.5 8A.5 .5 0 1 1 8.5 8A.5 .5 0 1 1 7.5 8M12.0 8A.5 .5 0 1 1 13.0 8A.5 .5 0 1 1 12.0 8"
     TOP "top" "M3 2.8H13M8 13.2V5.8M4.8 9L8 5.8L11.2 9"
     PRINT "print" "M4.8 6V2.8H11.2V6M4.8 11.5H3.5A1 1 0 0 1 2.5 10.5V7A1 1 0 0 1 3.5 6H12.5A1 1 0 0 1 13.5 7V10.5A1 1 0 0 1 12.5 11.5H11.2M4.8 9.5H11.2V13.2H4.8Z"
     PATTERN "pattern" "M10.5 2.8V8.8M7.9 4.3L13.1 7.3M13.1 4.3L7.9 7.3M3.5 11.5H5.5V13.2H3.5Z"
@@ -85,6 +86,6 @@ pub fn for_menu(label: &str) -> Option<&'static Icon> {
         "Markdown" => &MARKDOWN, "Bold" => &BOLD, "Italic" => &ITALIC, "Link" => &LINK, "Quote" => &QUOTE, "Checklist" => &CHECK,
         "Insert date and time" => &CLOCK, "Pin" | "Unpin" | "Pin note" | "Unpin note" => &PIN, "Remember this note" | "Don't remember this note" => &GHOST,
         "Rename" => &RENAME, "Reopen" => &OPEN, "Delete for good" => &TRASH, "Open recent" => &HISTORY, "Clear this list" => &TRASH, "Print" => &PRINT, "Comment lines" => &CODE, "Show in Explorer" | "Show in Finder" | "Show in folder" => &FOLDER, "Open link" => &OPEN, "Close" => &CLOSE, "Close others" => &OTHERS,
-        "Close to the right" => &RIGHT, "Close those below" => &DOWN, "Close to the left" => &LEFT, "Close those above" => &UP, "Close all" | "Close all but pinned" => &CLOSEALL, "New note" => &NOTE, "Reopen closed note" => &HISTORY, "Cut" => &CUT, "Copy" => &COPY, "Paste" => &PASTE, "Select all" => &ALL, "Customise this menu" => &SETTINGS, "Add to dictionary" => &BOOK, "Open beside" => &BESIDE, "Compare" | "Compare with current note" | "Compare with saved file" | "Compare with clipboard" => &DIFF, _ => return None,
+        "Close to the right" => &RIGHT, "Close those below" => &DOWN, "Close to the left" => &LEFT, "Close those above" => &UP, "Close all" | "Close all but pinned" => &CLOSEALL, "New note" => &NOTE, "Reopen closed note" => &HISTORY, "Cut" => &CUT, "Copy" => &COPY, "Paste" => &PASTE, "Select all" => &ALL, "Customise this menu" | "Settings" => &SETTINGS, "Customise the tab bar" => &TABS, "Always on top" => &TOP, "History" => &HISTORY, "About tPad" => &INFO, "Add to dictionary" => &BOOK, "Open beside" => &BESIDE, "Compare" | "Compare with current note" | "Compare with saved file" | "Compare with clipboard" => &DIFF, _ => return None,
     })
 }

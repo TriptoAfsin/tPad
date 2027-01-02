@@ -588,8 +588,18 @@ fn drag(rt: &mut Runtime<App>, key: &str, by: (f32, f32)) {
     let d = dir("on-top");
     let mut rt = start(&d, vec![]);
     typed(&mut rt, "a");
-    rt.click("on-top"); run(&mut rt, 4);
-    assert!(rt.state.set.on_top);
+    // From the three dots, with a dot on them to say it's on.
+    assert!(rt.presented("on-top").is_none() && rt.presented("settings").is_none() && rt.presented("history").is_some());
+    rt.click("more"); run(&mut rt, 20); rt.click_by_role("menuitemcheckbox", "Always on top"); run(&mut rt, 20);
+    assert!(rt.state.set.on_top && rt.state.menu.is_none() && rt.presented("more-dot").is_some());
+    typed(&mut rt, "b"); assert_eq!(body(&rt), "ab", "typing goes on after the menu");
+    rt.click("more"); run(&mut rt, 20); rt.click_by_role("menuitem", "About tPad"); run(&mut rt, 20);
+    assert!(rt.state.panel == Some(Panel::About)); press(&mut rt, Key::Escape, Mods::default()); run(&mut rt, 20);
+    // And its own button, once settings puts it there.
+    rt.click("more"); run(&mut rt, 20); rt.click_by_role("menuitem", "Customise the tab bar"); run(&mut rt, 20);
+    rt.click("part-Always on top"); rt.click("part-History"); rt.click("part-Settings"); run(&mut rt, 4);
+    press(&mut rt, Key::Escape, Mods::default()); run(&mut rt, 20);
+    assert!(rt.presented("history").is_none() && rt.presented("settings").is_some() && rt.presented("more-dot").is_none());
     rt.state.finish();
     let mut rt = start(&d, vec![]);
     assert!(rt.state.set.on_top, "kept for next time");

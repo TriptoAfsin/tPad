@@ -5,7 +5,7 @@ use super::*;
 const PAGES: [(Panel, &str, &Icon, &[&str]); 8] = [
     (Panel::Settings, "Appearance", &ic::SUN, &["Mode: System, Light or Dark", "Light theme", "Dark theme", "Accent colour", "New theme (JSON)", "Themes folder", "Tabs or shelf", "Interface size", "Spacing", "Compact mode", "Menu bar"]),
     (Panel::Editor, "Editor", &ic::CASE, &["Font", "Text size", "Zoom", "Word wrap", "Line numbers", "Check spelling", "Status bar", "File size", "File path", "Tab width", "Tabs or spaces", "Scrolling"]),
-    (Panel::Window, "Window", &ic::TOP, &["Always on top", "Show or hide from anywhere", "Global shortcut"]),
+    (Panel::Window, "Window", &ic::TOP, &["Always on top", "Tab bar buttons", "Show or hide from anywhere", "Global shortcut"]),
     (Panel::Menu, "Right-click menu", &ic::LINES, &["Customise the right-click menu", "Move, add and remove its rows", "Cut, copy and paste as icons or rows", "Context menu"]),
     (Panel::Notes, "Notes", &ic::NOTE, &["Where notes are saved", "Notes folder", "Clear history", "Reopen closed notes", "Ask before closing a tab"]),
     (Panel::Types, "File types", &ic::FOLDER, &["Open files with tPad", "Open with", "Default app for text files", "File icons"]),
@@ -49,6 +49,13 @@ fn parts(s: &App, l: &Look) -> El {
     store::StatusBar::PARTS.iter().fold(row().key("status-parts").w_full().flex_wrap().gap(8.0), |r, (name, part)| {
         let (on, part) = (*part(&mut now), *part);
         r.child(chip(l, name, on, move |s| *part(&mut s.set.status) ^= true))
+    })
+}
+fn bar_parts(s: &App, l: &Look) -> El {
+    let mut now = s.set.bar.clone();
+    store::TabBar::PARTS.iter().fold(row().key("bar-parts").w_full().flex_wrap().gap(8.0), |r, (name, part)| {
+        let (on, part) = (*part(&mut now), *part);
+        r.child(chip(l, name, on, move |s| *part(&mut s.set.bar) ^= true))
     })
 }
 fn chip(l: &Look, name: &'static str, on: bool, f: impl Fn(&mut App) + 'static) -> El {
@@ -121,6 +128,7 @@ fn window(s: &App, l: &Look) -> El {
     });
     col().w_full().gap(26.0)
         .child(section(l, "Window", [toggle(l, &ic::TOP, "Always on top", if cfg!(target_os = "linux") { "tPad stays above other windows. Some Wayland desktops don't allow it." } else { "tPad stays above other windows." }, s.set.on_top, |s| s.set.on_top ^= true)]))
+        .child(section(l, "Tab bar", [l.note("Which buttons sit at the end of the tab bar. The three dots are always there, and have all of them.").wrap(), bar_parts(s, l)]))
         .child(section(l, "Show or hide from anywhere", [l.note("These keys bring tPad to the front from any program, and put it away again. They work while tPad is open.").wrap(), keys]))
 }
 fn show_folder(s: &mut App, d: &std::path::Path, tx: &mut Tx) { if tx.reveal_path(d).is_err() { s.say("Couldn't open the folder", Some(tx)) } }

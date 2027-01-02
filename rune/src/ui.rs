@@ -89,7 +89,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let edge = cx.chrome_insets();
     let bar = menus_on(s).then(|| row().key("menu-row").w_full().h(sizes(s).menus).pl(edge.leading.max(sizes(s).frame)).pr(edge.trailing.max(sizes(s).frame)).center_y().window_drag().child(crate::menus::bar(s, &l.k, &mut layer)).child(el().key("menu-drag").grow(1.0).h_full().window_drag()));
     let bottom = if s.set.status.any() { status(s, &l, &mut layer) } else { el().key("status").w_full().h(sizes(s).frame) };
-    let mut root = col().key("root").hover_motion_within(WARM, COOL).w_full().h_full().fill(l.panel).children(bar).child(title_bar(s, cx, &l)).child(main).child(bottom)
+    let mut root = col().key("root").hover_motion_within(WARM, COOL).w_full().h_full().fill(l.panel).children(bar).child(title_bar(s, cx, &l, &mut layer)).child(main).child(bottom)
         .on_drop_files(|s: &mut App, p, tx| for p in p { s.open_path(p, tx) });
     // Option+Z types an omega on a Mac, so it has to be caught before the note gets it.
     if os::MAC { root = root.on_key_preview(|s: &mut App, e, tx| e.mods.alt && !e.mods.cmd && matches!(&e.key, rune::Key::Text(c) if c.eq_ignore_ascii_case("z") || c == "\u{3a9}") && s.key(e, tx)); }
@@ -103,14 +103,14 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
 }
 
 // Title bar, tabs and shelf
-fn title_bar(s: &App, cx: &mut Cx<App>, l: &Look) -> El {
+fn title_bar(s: &App, cx: &mut Cx<App>, l: &Look, layer: &mut Vec<El>) -> El {
     // Under the menu bar the whole row is free: the window's buttons are up there.
     let (left, right) = if menus_on(s) { (sizes(s).frame, sizes(s).frame) } else { let e = cx.chrome_insets(); (if e.leading > 0.0 { e.leading + sizes(s).frame } else { sizes(s).frame }, e.trailing.max(sizes(s).frame)) };
     cx.caption_color(l.text);
     let count = s.live().count();
     let n = count.max(s.hold).max(1) as f32;
     // Every tab is exactly this wide: they shrink together, then the row scrolls.
-    let room = cx.window_width() - left - right - 5.0 * 32.0 - 32.0;
+    let room = cx.window_width() - left - right - (3 + [s.set.bar.history, s.set.bar.on_top, s.set.bar.settings].iter().filter(|b| **b).count()) as f32 * 32.0 - 32.0;
     let hidden = n * TAB_MIN > room;
     let room = if hidden { room - 52.0 } else { room };
     let w = (room / n).floor().clamp(TAB_MIN, TAB_MAX);
@@ -129,12 +129,35 @@ fn title_bar(s: &App, cx: &mut Cx<App>, l: &Look) -> El {
         // It makes and gives back its room along with the tabs.
         bar = bar.child(row().key("all-room").animated_width(if hidden { 52.0 } else { 0.0 }, glide()).h_full().center_y().clip_x().opacity(if hidden { 1.0 } else { 0.0 }).motion(COOL).children(hidden.then(|| chip.ml(4.0))));
     }
-    let (on, help) = (s.set.on_top, if s.set.on_top { "Stop keeping tPad on top" } else { "Keep tPad above other windows" });
-    // In the accent colour while it's on, so it doesn't look like one of the panels beside it being open.
-    let top = row().key("on-top").hover_group().size(28.0, 28.0).center().radius(6.0).hover_fill(l.hover).press_scale(0.94).role("button").label(help).help(format!("{help} ({})", os::keys("Ctrl+Shift+A"))).focusable(true)
-        .on_press(|s: &mut App, tx: &mut Tx| { s.set.on_top ^= true; s.mark_settings(tx) }).child(rune::icon(&ic::TOP, 16.0).color(if on { l.accent } else { l.muted }).group_color(if on { l.accent } else { l.text }));
-    bar.child(if on { top.fill(l.hover) } else { top }).child(l.icon(&ic::HISTORY, "History", "Ctrl+Shift+F", s.panel == Some(Panel::History), |s, tx| s.toggle_panel(Panel::History, tx)).key("history"))
-        .child(l.icon(&ic::SETTINGS, "Themes and settings", "Ctrl+,", s.panel.is_some_and(|p| p != Panel::History), |s, tx| s.toggle_panel(Panel::Settings, tx)).key("settings"))
+    if s.set.bar.on_top {
+        let (on, help) = (s.set.on_top, if s.set.on_top { "Stop keeping tPad on top" } else { "Keep tPad above other windows" });
+        // In the accent colour while it's on, so it doesn't look like one of the panels beside it being open.
+        let top = row().key("on-top").hover_group().size(28.0, 28.0).center().radius(6.0).hover_fill(l.hover).press_scale(0.94).role("button").label(help).help(format!("{help} ({})", os::keys("Ctrl+Shift+A"))).focusable(true)
+            .on_press(top_flip).child(rune::icon(&ic::TOP, 16.0).color(if on { l.accent } else { l.muted }).group_color(if on { l.accent } else { l.text }));
+        bar = bar.child(if on { top.fill(l.hover) } else { top });
+    }
+    if s.set.bar.history { bar = bar.child(l.icon(&ic::HISTORY, "History", "Ctrl+Shift+F", s.panel == Some(Panel::History), |s, tx| s.toggle_panel(Panel::History, tx)).key("history")); }
+    if s.set.bar.settings { bar = bar.child(l.icon(&ic::SETTINGS, "Themes and settings", "Ctrl+,", s.panel.is_some_and(|p| p != Panel::History), |s, tx| s.toggle_panel(Panel::Settings, tx)).key("settings")); }
+    bar.child(more(s, l, layer))
+}
+fn top_flip(s: &mut App, tx: &mut Tx) { s.set.on_top ^= true; s.mark_settings(tx) }
+/// The three dots: everything the end of the tab bar can hold, whether or not it has a button there too.
+fn more(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
+    let open = s.menu.as_ref().is_some_and(|m| m.kind == MenuKind::More);
+    // A dot while tPad is kept on top and no button says so.
+    let dot = (s.set.on_top && !s.set.bar.on_top).then(|| el().key("more-dot").absolute(19.0, 4.0).size(6.0, 6.0).radius(3.0).fill(l.accent));
+    let face = row().key("more").hover_group().size(28.0, 28.0).center().radius(6.0).hover_fill(l.hover).press_scale(0.94).role("button").label("More").focusable(true)
+        .child(rune::icon(&ic::DOTS, 16.0).color(if open { l.text } else { l.muted }).group_color(l.text)).children(dot);
+    let (face, mut own) = (if open { face.fill(l.hover) } else { face.help("More") }, vec![]);
+    let m = Menu::new("more-menu").trigger(face).open(open).placement(Placement::BottomEnd).min_width(220.0).label("More").on_close_tx(|s: &mut App, tx| { s.menu = None; s.focus_editor(tx) })
+        .on_toggle(|s: &mut App| if s.menu.is_some() { s.menu = None } else { s.open_menu((0.0, 0.0), MenuKind::More) })
+        .item(item("Always on top", "Ctrl+Shift+A", |s, tx| { top_flip(s, tx); s.focus_editor(tx) }).checked(s.set.on_top))
+        .item(item("History", "Ctrl+Shift+F", |s, tx| s.toggle_panel(Panel::History, tx))).separator()
+        .item(item("Settings", "Ctrl+,", |s, tx| s.toggle_panel(Panel::Settings, tx)))
+        .item(item("Customise the tab bar", "", |s, tx| s.toggle_panel(Panel::Window, tx)))
+        .item(item("About tPad", "", |s, tx| s.toggle_panel(Panel::About, tx)).access_key('b')).build(&l.k, &mut own);
+    layer.extend(own.into_iter().map(appear));
+    m
 }
 fn flip(s: &mut App, tx: &mut Tx) { s.set.shelf ^= true; s.mark_settings(tx); s.focus_editor(tx); }
 
@@ -530,7 +553,7 @@ fn ask(s: &App, q: &Asking, l: &Look, layer: &mut Vec<El>) {
 fn menu(s: &App, m: &OpenMenu, l: &Look, layer: &mut Vec<El>) {
     let mut b = Menu::new("menu").at(m.at.0, m.at.1).open(true).min_width(248.0).label("Menu").on_close_tx(|s: &mut App, tx| { s.menu = None; s.focus_editor(tx) });
     match m.kind {
-        MenuKind::Language | MenuKind::Encoding | MenuKind::Ends => return,
+        MenuKind::Language | MenuKind::Encoding | MenuKind::Ends | MenuKind::More => return,
         MenuKind::Closed(id) => b = b.item(item("Reopen", "", move |s, tx| s.reopen(Some(id), tx))).separator().item(item("Delete for good", "", move |s, tx| s.delete_closed(id, tx))),
         MenuKind::Tab(id) => {
             let Some(n) = s.ix(id).map(|i| &s.notes[i]) else { return };

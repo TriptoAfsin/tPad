@@ -30,7 +30,7 @@ every note you ever dumped, open or closed.
 | **Files** | Opens and saves normal text files, keeps their encoding and line endings, warns when another program changed them. Recent files, print, and a click on the status bar to change the encoding or line endings. A dot marks unsaved edits |
 | **Find** | Find and replace with a list of matches, patterns (regex), and only in the selection. Search across every note |
 | **Split and compare** | Two notes side by side. Compare notes, a file with its saved copy, or a note with the clipboard |
-| **Always there** | Keep the window above the others with one click in the tab bar. Pick keys that show or hide tPad from any program |
+| **Always there** | Keep the window above the others from the ⋯ menu, or give it its own button in the tab bar. Pick keys that show or hide tPad from any program |
 | **Right-click** | Change case, sort and clean lines, format JSON, Base64, Markdown, copy as code, search Google. Choose what's in the menu |
 | **Code and config** | Colours for JSON, YAML, TOML, INI, .env, XML, Markdown, shell, PowerShell, SQL, JS/TS, Python, Rust, HTML and CSS. Several cursors, comment lines, tabs or spaces |
 | **Looks** | Thirteen themes, your own as JSON files, any accent colour, any installed font, any interface size from 80% to 200%, compact spacing, a status bar with only the parts you want, a menu bar if you like one, tabs or a side shelf |

@@ -114,7 +114,8 @@ Convert never replaces text when the input is invalid. It says what is wrong and
 | L1 | Two views of the same notes: **Tabs** in the title bar, or **Shelf**, a list down the left side. An icon button and Ctrl+Shift+E switch, and the choice is remembered |
 | L2 | Every tab has the same width. When the row is full all tabs shrink together to a minimum, then the row scrolls |
 | L15 | Tabs and shelf rows are dragged into another order, or moved with Ctrl+Shift+PageUp/PageDown. Pinned ones keep to their own end |
-| L16 | Always on top: a button in the tab bar, Ctrl+Shift+A, the View menu or Settings. Remembered |
+| L20 | The tab bar ends in History and three dots, which open a menu with Always on top, History, Settings, Customise the tab bar and About. Settings > Window picks which of Always on top, History and Settings get a button of their own |
+| L16 | Always on top: the three dots, a button in the tab bar if you want one, Ctrl+Shift+A, the View menu or Settings. Remembered |
 | L17 | Keys that show or hide tPad from any program, while it is running. Off at first, three to pick from |
 | L18 | The taskbar button's right-click list has New note and the eight latest open notes (Windows) |
 | L3 | Actions are icon buttons with a tooltip that names the action and its shortcut |

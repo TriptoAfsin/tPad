@@ -5,6 +5,7 @@
 - Closing a tab with text asks first. Choose when in Settings > Notes.
 - A tab's right-click menu has Close to the left, Close all, New note and Reopen closed note.
 - Tabs open and close as in Chrome: one smooth motion, and the next close button comes to the pointer.
+- The tab bar is down to two icons: History and ⋯, which has Always on top, Settings and About. Settings > Window picks which get their own button.
 - Right-click menus fade in.
 - Build your own right-click menu in Settings: drag rows to move, add or remove them, and show any action as an icon or a row.
 - If the screen tPad was on is unplugged, it opens on the nearest one at the size you left it.
