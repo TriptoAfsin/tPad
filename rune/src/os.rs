@@ -11,6 +11,8 @@ pub const SANS: &str = if WINDOWS { "Segoe UI Variable Text, Segoe UI" } else if
 /// What notes are written in until the user picks something else, and what stands in for a font that isn't here.
 pub const FONT: &str = if WINDOWS { "Cascadia Mono" } else if MAC { "Menlo" } else { "DejaVu Sans Mono" };
 pub const MONO: &str = if WINDOWS { "Cascadia Mono, Consolas" } else if MAC { "Menlo, Monaco, ui-monospace" } else { "DejaVu Sans Mono, Noto Sans Mono, Liberation Mono, ui-monospace" };
+/// Where tPad can print. Linux has no print window for plain text that tPad can use yet.
+pub const PRINTS: bool = WINDOWS || MAC;
 pub const SHOW_FILE: &str = if WINDOWS { "Show in Explorer" } else if MAC { "Show in Finder" } else { "Show in folder" };
 
 /// Where notes and settings are kept.

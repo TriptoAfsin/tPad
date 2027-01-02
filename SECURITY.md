@@ -6,12 +6,15 @@
   link" hand an address to your default browser, only when you choose them. Google then sees the text you searched for.
 - **Only `http`, `https` and `mailto` links open.** A note can't start a program with `file:` or another scheme.
 - **Runs as you.** It never needs administrator rights and installs no service. Only the installer asks for approval, to write to Program Files.
+- **Keys from anywhere are off until you pick them.** Then tPad asks the system for that one combination, and sees no other keys outside its window.
+- **The taskbar's list shows note names.** Windows keeps the names of your eight latest open notes for the right-click list of tPad's button. "Don't remember this note" keeps a note out of it, and `.env` notes show no values.
+- **Printing** goes through the system's own print window.
 - **Spelling is checked by the system** on your computer.
 
 ## Where your text is
 
-`%LOCALAPPDATA%\tPad`, `~/Library/Application Support/tPad` on macOS or `~/.local/share/tPad` on Linux: one text file per note in `notes`. `index.json` lists the open tabs and your settings,
-`history.json` the closed notes, and each has a `.bak` copy. Closed notes stay there until you choose Clear history.
+`%LOCALAPPDATA%\tPad`, `~/Library/Application Support/tPad` on macOS or `~/.local/share/tPad` on Linux: one text file per note in `notes`. `index.json` lists the open tabs, the last ten files you opened and your settings,
+`history.json` the closed notes, and each has a `.bak` copy. Closed notes stay there until you delete one or choose Clear history.
 
 **They are not encrypted.** Any program running as you can read them, and so can a backup of your profile. So:
 
@@ -30,7 +33,7 @@ Themes in the `themes` folder are data: colours, a name, a mode and a base. A fi
 
 ## Dependencies
 
-The Rust build uses Rune, pinned to one commit, and `serde`. Rune is pre-release and has not had a public security review
+The Rust build uses Rune, pinned to one commit, `serde`, and `regex` for patterns in Find, which takes time in step with the length of the text whatever the pattern. Rune is pre-release and has not had a public security review
 that we know of. Run `cargo audit` in `rune/` before a release.
 
 ## Reporting a problem

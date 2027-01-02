@@ -18,6 +18,10 @@ pub fn from_name(name: &str) -> Option<&'static str> {
         "js" | "mjs" | "cjs" | "jsx" => "js", "ts" | "tsx" => "ts", "py" => "python", "rs" => "rust", "txt" | "log" => "text", _ => return None,
     })
 }
+/// What marks a comment, before and after. None where the format has no comments.
+pub fn comment(id: &str) -> Option<(&'static str, &'static str)> {
+    Some(match id { "js" | "ts" | "rust" => ("//", ""), "yaml" | "toml" | "env" | "sh" | "powershell" | "python" => ("#", ""), "ini" => (";", ""), "sql" => ("--", ""), "css" => ("/*", "*/"), "html" | "xml" | "markdown" => ("<!--", "-->"), _ => return None })
+}
 /// The usual file ending for a language.
 pub fn ending(id: &str) -> &'static str { match id { "markdown" => "md", "env" | "ini" => "ini", "python" => "py", "rust" => "rs", "powershell" => "ps1", "text" => "txt", _ => LANGS.iter().find(|l| l.0 == id).map_or("txt", |l| l.0) } }
 /// A careful guess from pasted text. Returns nothing unless the text gives itself away.

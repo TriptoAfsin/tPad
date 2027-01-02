@@ -26,12 +26,13 @@ every note you ever dumped, open or closed.
 
 | | |
 |---|---|
-| **Notes** | Saved within a second, kept in history when closed, back where you left them after a restart. Pin, rename, or choose "Don't remember this note" |
-| **Files** | Opens and saves normal text files, keeps their encoding and line endings, warns when another program changed them. A dot marks unsaved edits |
-| **Find** | Find and replace with a list of matches. Search across every note |
+| **Notes** | Saved within a second, kept in history when closed, back where you left them after a restart. Pin, rename, drag into order, or choose "Don't remember this note" |
+| **Files** | Opens and saves normal text files, keeps their encoding and line endings, warns when another program changed them. Recent files, print, and a click on the status bar to change the encoding or line endings. A dot marks unsaved edits |
+| **Find** | Find and replace with a list of matches, patterns (regex), and only in the selection. Search across every note |
 | **Split and compare** | Two notes side by side. Compare notes, a file with its saved copy, or a note with the clipboard |
+| **Always there** | Keep the window above the others with one click in the tab bar. Pick keys that show or hide tPad from any program |
 | **Right-click** | Change case, sort and clean lines, format JSON, Base64, Markdown, copy as code, search Google |
-| **Code and config** | Colours for JSON, YAML, TOML, INI, .env, XML, Markdown, shell, PowerShell, SQL, JS/TS, Python, Rust, HTML and CSS |
+| **Code and config** | Colours for JSON, YAML, TOML, INI, .env, XML, Markdown, shell, PowerShell, SQL, JS/TS, Python, Rust, HTML and CSS. Several cursors, comment lines, tabs or spaces |
 | **Looks** | Thirteen themes, your own as JSON files, any accent colour, any installed font, any interface size from 80% to 200%, compact spacing, a status bar with only the parts you want, a menu bar if you like one, tabs or a side shelf |
 | **Languages** | Unicode throughout, including Bangla and emoji. Spell check uses the dictionaries on your computer |
 
@@ -42,6 +43,7 @@ every note you ever dumped, open or closed.
 | ![Shelf view](docs/screens/shelf.png) Shelf, in Charcoal | ![Right-click menu](docs/screens/menu.png) Right-click, in Carbon |
 | ![Split window](docs/screens/split.png) Split window | ![Comparing two versions](docs/screens/diff.png) Compare |
 | ![Find and replace](docs/screens/find.png) Find and replace, in Latte | ![History search](docs/screens/history.png) Search every note, in Mocha |
+| ![Find with a pattern](docs/screens/find-pattern.png) Find with a pattern, in the selection | ![Always on top](docs/screens/on-top.png) Always on top, in tFiles |
 | ![About](docs/screens/about.png) About, in tFiles | ![Numbers](docs/screens/numbers.png) Code with line numbers |
 | ![Settings](docs/screens/settings.png) Settings, in tFiles | ![Shortcuts](docs/screens/shortcuts.png) Shortcuts (F1) |
 
@@ -94,7 +96,7 @@ Made-up notes: lists, JSON, logs, Bangla, long paragraphs. The large set is 34 M
 | | 30 tabs, 120 closed | 55 tabs, 400 closed |
 |---|---|---|
 | Text on screen | 90 ms | 88 ms |
-| Memory when opened, and after visiting every tab | 66, 83 MB | 67, 100 MB |
+| Memory when opened, and after visiting every tab | 66, 83 MB | 53, 94 MB |
 | Switching to the next tab | 14 ms | 19 ms |
 | A typed letter | 5.5 ms | 5.1 ms |
 | Searching every note, six letters typed | 125 ms | 94 ms |
@@ -131,13 +133,16 @@ On a Mac, Ctrl is ⌘ and Replace is ⇧⌘H.
 | Ctrl+T | New note | Ctrl+Shift+F | Search every note |
 | Ctrl+Shift+T | Bring back a closed note | Ctrl+H | Find and replace |
 | Ctrl+\\ | Split the window | F8 | Compare |
+| Ctrl+J | Select the next match | Ctrl+/ | Comment lines |
+| Ctrl+Shift+A | Always on top | Ctrl+P | All notes |
 | Shift+F10 | Right-click menu | F1 | All shortcuts |
 
 ## Known issues
 
 - A joined emoji, such as 👩‍💻, shows as two pictures when Bangla or Hindi text comes before it on the line. The text itself is fine.
 - With line numbers on, one word longer than the line runs past the edge instead of wrapping.
-- The program is 30 MB, which is more than a notepad should need. Most of it is the UI framework.
+- Some Wayland desktops on Linux don't let a program stay on top or take keys from anywhere. Printing isn't there on Linux yet.
+- The program is 32 MB, which is more than a notepad should need. Most of it is the UI framework.
 
 ## Your notes
 

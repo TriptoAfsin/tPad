@@ -2,9 +2,10 @@
 use super::*;
 
 /// A section, its name and picture, and what the search box finds in it.
-const PAGES: [(Panel, &str, &Icon, &[&str]); 6] = [
+const PAGES: [(Panel, &str, &Icon, &[&str]); 7] = [
     (Panel::Settings, "Appearance", &ic::SUN, &["Mode: System, Light or Dark", "Light theme", "Dark theme", "Accent colour", "New theme (JSON)", "Themes folder", "Tabs or shelf", "Interface size", "Spacing", "Compact mode", "Menu bar"]),
-    (Panel::Editor, "Editor", &ic::CASE, &["Font", "Text size", "Zoom", "Word wrap", "Line numbers", "Check spelling", "Status bar", "File size", "File path", "Scrolling"]),
+    (Panel::Editor, "Editor", &ic::CASE, &["Font", "Text size", "Zoom", "Word wrap", "Line numbers", "Check spelling", "Status bar", "File size", "File path", "Tab width", "Tabs or spaces", "Scrolling"]),
+    (Panel::Window, "Window", &ic::TOP, &["Always on top", "Show or hide from anywhere", "Global shortcut"]),
     (Panel::Notes, "Notes", &ic::NOTE, &["Where notes are saved", "Notes folder", "Clear history", "Reopen closed notes"]),
     (Panel::Types, "File types", &ic::FOLDER, &["Open files with tPad", "Open with", "Default app for text files", "File icons"]),
     (Panel::Keys, "Shortcuts", &ic::KEYS, &["Keyboard shortcuts"]),
@@ -74,9 +75,9 @@ fn appearance(s: &App, cx: &mut Cx<App>, l: &Look) -> El {
     };
     let mode = choice(l, "mode", &[("System", s.set.mode == Mode::System, |s| s.set.mode = Mode::System), ("Light", s.set.mode == Mode::Light, |s| s.set.mode = Mode::Light), ("Dark", s.set.mode == Mode::Dark, |s| s.set.mode = Mode::Dark)]);
     let view = choice(l, "view-as", &[("Tabs", !s.set.shelf, |s| s.set.shelf = false), ("Shelf", s.set.shelf, |s| s.set.shelf = true)]);
-    let at = |up: bool| UI_SIZES.iter().any(|k| if up { *k > s.set.ui + 0.01 } else { *k < s.set.ui - 0.01 });
+    let at = |up: bool| UI_SIZES.iter().any(|k| if up { *k > s.ui_size() + 0.01 } else { *k < s.ui_size() - 0.01 });
     let step = |i, help: &str, key: &str, up: bool| l.icon(i, help, "", false, move |s, tx| s.resize_ui(up, tx)).key(key.to_string()).opacity(if at(up) { 1.0 } else { 0.35 });
-    let size = row().gap(4.0).center_y().child(step(&ic::MINUS, "Smaller interface", "ui-less", false)).child(row().w(44.0).center().child(l.label(format!("{:.0}%", s.set.ui * 100.0)))).child(step(&ic::PLUS, "Larger interface", "ui-more", true));
+    let size = row().gap(4.0).center_y().child(step(&ic::MINUS, "Smaller interface", "ui-less", false)).child(row().w(44.0).center().child(l.label(format!("{:.0}%", s.ui_size() * 100.0)))).child(step(&ic::PLUS, "Larger interface", "ui-more", true));
     let own = row().gap(8.0).child(words(l, "New theme (JSON)", "new-theme", move |s, tx| s.new_theme(dark, windows, tx))).child(words(l, "Open themes folder", "themes", |s, tx| { let d = s.themes_dir(); let _ = std::fs::create_dir_all(&d); show_folder(s, &d, tx) }));
     // The themes in use now come first.
     let (light, night) = (section(l, "Light theme", [themes(false)]), section(l, "Dark theme", [themes(true)]));
@@ -98,11 +99,25 @@ fn editor(s: &App, l: &Look) -> El {
             toggle(l, &ic::JOIN, "Word wrap", "Long lines continue on the next row.", s.set.wrap, |s| s.set.wrap ^= true),
             toggle(l, &ic::SORT, "Line numbers", "Shown beside each line.", s.set.numbers, |s| s.set.numbers ^= true),
             toggle(l, &ic::SPELL, "Check spelling", if os::WINDOWS { "Uses the languages installed in Windows. Nothing is sent anywhere." } else { "Uses the dictionaries on this computer. Nothing is sent anywhere." }, s.set.spell, |s| s.set.spell ^= true)]))
+        .child(section(l, "Indenting", [
+            card(l, &ic::INDENT, "Tab width", "How far one Tab goes.", Some(choice(l, "tab", &[("2", s.set.tab == 2, |s| s.set.tab = 2), ("4", s.set.tab == 4, |s| s.set.tab = 4), ("8", s.set.tab == 8, |s| s.set.tab = 8)]))),
+            card(l, &ic::KEYS, "The Tab key types", "Text that is already there stays as it is.", Some(choice(l, "tabs", &[("Spaces", !s.set.tabs, |s| s.set.tabs = false), ("Tabs", s.set.tabs, |s| s.set.tabs = true)])))]))
         .child(section(l, "Status bar", [l.note("What the bar at the bottom shows. Turn everything off and the bar goes too.").wrap(), parts(s, l)]))
         .child(section(l, "Scrolling", [
             toggle(l, &ic::SPEED, "Speed up on long scrolls", "Keep the wheel turning and each notch goes further, up to four times.", s.set.speed_up, |s| s.set.speed_up ^= true)].into_iter()
             // Linux pastes with the middle button, and Macs leave it alone.
             .chain(os::WINDOWS.then(|| card(l, &ic::MOUSE, "Middle button", "Click it and move the mouse to scroll, or hold it and drag. Any click stops.", None)))))
+}
+fn window(s: &App, l: &Look) -> El {
+    let all = std::iter::once(("Off".to_string(), "")).chain(crate::desk::HOTKEYS.iter().map(|k| (os::keys(k), *k)));
+    let keys = all.fold(row().key("hotkeys").w_full().flex_wrap().gap(8.0), |r, (name, k)| {
+        let on = s.set.hotkey == k;
+        r.child(row().key(format!("hotkey-{k}")).hover_group().h(32.0).px(12.0).center_y().radius(8.0).border(1.0, if on { l.accent } else { l.line }).fill(l.panel).hover_fill(l.hover).press_scale(0.97).role("radio").checked(on).label(&name).focusable(true)
+            .on_press(move |s: &mut App, tx: &mut Tx| { s.set.hotkey = k.into(); crate::desk::hotkey(k); s.mark_settings(tx) }).child(l.label(name).color(if on { l.text } else { l.muted }).group_color(l.text)))
+    });
+    col().w_full().gap(26.0)
+        .child(section(l, "Window", [toggle(l, &ic::TOP, "Always on top", if cfg!(target_os = "linux") { "tPad stays above other windows. Some Wayland desktops don't allow it." } else { "tPad stays above other windows." }, s.set.on_top, |s| s.set.on_top ^= true)]))
+        .child(section(l, "Show or hide from anywhere", [l.note("These keys bring tPad to the front from any program, and put it away again. They work while tPad is open.").wrap(), keys]))
 }
 fn show_folder(s: &mut App, d: &std::path::Path, tx: &mut Tx) { if tx.reveal_path(d).is_err() { s.say("Couldn't open the folder", Some(tx)) } }
 fn notes(s: &App, l: &Look) -> El {
@@ -205,7 +220,7 @@ pub fn dialog(s: &App, page: Panel, cx: &mut Cx<App>, l: &Look, layer: &mut Vec<
     }
     rail = rail.child(list);
     let name = PAGES.iter().find(|p| p.0 == page).map_or("Settings", |p| p.1);
-    let body = if searching { found(s, l) } else { match page { Panel::Editor => editor(s, l), Panel::Notes => notes(s, l), Panel::Types => types(s, l), Panel::Keys => shortcuts(l), Panel::About => about(l), _ => appearance(s, cx, l) } };
+    let body = if searching { found(s, l) } else { match page { Panel::Editor => editor(s, l), Panel::Notes => notes(s, l), Panel::Window => window(s, l), Panel::Types => types(s, l), Panel::Keys => shortcuts(l), Panel::About => about(l), _ => appearance(s, cx, l) } };
     let head = row().w_full().h(56.0).pl(24.0).pr(14.0).center_y().border_sides([0.0, 0.0, 1.0, 0.0], l.line).child(strong(l, if searching { "Search" } else { name }, 15.0).grow(1.0))
         .child(l.icon(&ic::CLOSE, "Close settings", "Esc", false, move |s, tx| s.toggle_panel(page, tx)).key("settings-close"));
     // Keyed by section, so each one starts at its top and rises in.

@@ -38,6 +38,9 @@ SHOTS = [
     ("menu-bar", "menu-bar", "960x600", "Dark", "Light", "tFiles"),
     ("numbers", "numbers", "960x600", "Dark", "Light", "Dark"),
     ("unsaved", "unsaved", "960x600", "Dark", "Light", "Charcoal"), ("go-to-line", "goto", "960x600", "Light", "Solarized Light", "Dark"),
+    ("on-top", "on-top", "960x600", "Dark", "Light", "tFiles"), ("drag", "drag", "960x600", "Dark", "Light", "tFiles"), ("closed", "closed", "960x600", "Light", "Light", "Dark"),
+    ("find-pattern", "pattern", "960x600", "Dark", "Light", "tFiles"), ("history-delete", "history-delete", "960x600", "Dark", "Light", "tFiles"),
+    ("settings-window", "window", "960x600", "Dark", "Light", "tFiles"),
     ("empty", "empty", "960x600", "Dark", "Light", "Ink"), ("small", "find", "420x320", "Dark", "Light", "Mocha"),
 ]
 

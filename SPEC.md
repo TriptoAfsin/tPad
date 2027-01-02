@@ -25,6 +25,8 @@ Every item has an ID so each build can be checked against it.
 | N5 | On start, the tabs, the active tab and the caret position come back |
 | N6 | "Don't remember this note": kept in memory only, never written to disk, gone when closed |
 | N7 | Pin a note so it stays first and survives "Close others" |
+| N8 | Closing several notes at once says how many and offers Undo, which puts them back in their places |
+| N9 | One closed note can be deleted for good, from history (Shift+Delete) or the shelf. A file it came from is never touched |
 
 ### Files
 | ID | Feature |
@@ -33,15 +35,21 @@ Every item has an ID so each build can be checked against it.
 | F2 | Saving is atomic: write beside the file, then rename. A failed save leaves the old file whole |
 | F3 | A file changed by another program is never overwritten silently |
 | F4 | Files can be opened from the command line |
+| F5 | The last ten files are in File > Open recent and in the right-click menu. The list can be cleared |
+| F6 | Encoding and line endings can be changed from the status bar, and apply on the next save |
+| F7 | Print, on Windows and macOS |
 
 ### Writing
 | ID | Feature |
 |---|---|
 | W1 | Undo and redo per note, word wrap toggle, line numbers, zoom (Ctrl+wheel, Ctrl+0) |
-| W2 | Find and replace with match count, match case, whole word |
+| W2 | Find and replace with match count, match case, whole word, patterns (regular expressions, with `$1` in the replacement), and only in the selection |
 | W3 | Lists continue on Enter (`-`, `1.`, `- [ ]`). Enter on an empty item ends the list |
 | W4 | Ctrl+B, Ctrl+I, Ctrl+K and Ctrl+Enter (tick a checkbox) in Markdown |
 | W5 | Move lines (Alt+Up/Down), duplicate line (Shift+Alt+Down), smart indent, Tab and Shift+Tab on a selection |
+| W9 | Several cursors: Ctrl+click, Ctrl+J for the next match, Ctrl+Alt+Up/Down for the line above or below. Esc goes back to one |
+| W10 | Ctrl+/ comments lines or takes the marks off, in every language that has comments |
+| W11 | Tab goes 2, 4 or 8 wide, and types spaces or a tab |
 | W6 | Live count of words, characters and the selection |
 | W7 | Unicode throughout: Bangla, Arabic, Chinese, combining marks and emoji show, type (IME), search and save correctly. The caret and Backspace never split a character |
 | W8 | Spell check with Windows' own dictionaries, so nothing is sent anywhere. On in plain text and Markdown, off in code. One switch turns it off |
@@ -70,7 +78,7 @@ Every item has an ID so each build can be checked against it.
 | T5 | Settings picks the editor's font from the fonts installed in Windows, shown in their own typeface, and its size from 9 to 32. Zoom works on top of that size |
 | T7 | Interface size makes the whole window larger or smaller, from 80% to 200% |
 | T10 | Spacing is Normal or Compact. Compact makes the tabs, shelf, menu bar, status bar and margins slimmer |
-| T8 | Settings pick what the status bar shows: line and column, words and characters, file size, file path (off at first), language, encoding, zoom. With nothing picked the bar goes |
+| T8 | Settings pick what the status bar shows: line and column, words and characters, file size, file path (off at first), language, encoding, zoom. With nothing picked the bar goes. Its parts can be clicked: go to a line, language, encoding, line endings, zoom back to 100% |
 | T9 | Menu bar with File, Edit, View and Help. macOS has it at the top of the screen with About, Settings, Hide and Quit. On Windows and Linux it is a setting, off at first |
 
 ### Right-click
@@ -88,10 +96,11 @@ and the whole menu works from the keyboard: Shift+F10 or the Menu key opens it, 
 | R6 | On a selection | **Markdown**: bold, italic, code, link, quote, checklist |
 | R7 | On a selection | New note from selection |
 | R8 | On a web link | Open link, Copy link. Only `http`, `https` and `mailto` ever open |
-| R9 | No selection | Insert date and time, Language, Pin, Don't remember this note |
+| R9 | No selection | Insert date and time, Language, Comment lines, Open recent, Print, Pin, Don't remember this note |
 | R11 | On a misspelled word | Up to five suggestions, Add to dictionary |
 | R12 | On a selection | Search Google for the text, opened in the default browser |
 | R10 | On a tab | Rename, Pin, Duplicate, Copy path, Show in Explorer, Open beside, Compare with current note, Compare with saved file, Close, Close others, Close to the right |
+| R14 | On a closed note in the shelf | Reopen, Delete for good |
 | R13 | On the page | Compare with clipboard, Compare with saved file |
 
 Convert never replaces text when the input is invalid. It says what is wrong and where.
@@ -102,11 +111,15 @@ Convert never replaces text when the input is invalid. It says what is wrong and
 |---|---|
 | L1 | Two views of the same notes: **Tabs** in the title bar, or **Shelf**, a list down the left side. An icon button and Ctrl+Shift+E switch, and the choice is remembered |
 | L2 | Every tab has the same width. When the row is full all tabs shrink together to a minimum, then the row scrolls |
+| L15 | Tabs and shelf rows are dragged into another order, or moved with Ctrl+Shift+PageUp/PageDown. Pinned ones keep to their own end |
+| L16 | Always on top: a button in the tab bar, Ctrl+Shift+A, the View menu or Settings. Remembered |
+| L17 | Keys that show or hide tPad from any program, while it is running. Off at first, three to pick from |
+| L18 | The taskbar button's right-click list has New note and the eight latest open notes (Windows) |
 | L3 | Actions are icon buttons with a tooltip that names the action and its shortcut |
 | L4 | Opening a tab grows it in, closing shrinks it out and its neighbours slide over. Menus, dialogs and the view switch have short transitions |
 | L6 | A file tab with edits that Ctrl+S hasn't written shows a dot. So does a note for the moment before it is autosaved |
 | L7 | The page is a rounded card on the window's frame. The frame carries the tabs, the shelf and the status bar |
-| L8 | Settings is one dialog with a list of sections (Appearance, Editor, Notes, File types, Shortcuts, About) and a search box. Find and replace is a floating dialog that lists the matches and leaves the page lit |
+| L8 | Settings is one dialog with a list of sections (Appearance, Editor, Window, Notes, File types, Shortcuts, About) and a search box. Find and replace is a floating dialog that lists the matches and leaves the page lit |
 | L9 | Split window: two notes side by side, both editable, with a divider that drags. Ctrl+\\ or "Open beside" on a tab. Kept over a restart |
 | L10 | Every action has a key or can be reached with keys alone. F1 lists the shortcuts |
 | L11 | The icon is a notepad with the "t" from tFiles. About shows it with the version and links to the source, the issue list and the licence |
@@ -119,7 +132,7 @@ History opens from the clock icon, and a status bar sits below. Reference: `docs
 
 ## Later, not v1
 
-Global hotkey and tray, Markdown preview, auto-update.
+Tray icon, Markdown preview, auto-update.
 
 ## Never
 

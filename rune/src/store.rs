@@ -36,6 +36,8 @@ pub struct Meta {
     pub disk: u64,
     /// The file has edits that Ctrl+S hasn't written yet.
     pub dirty: bool,
+    /// The encoding and line endings (true for CRLF) picked for the next save, until it is made.
+    pub wants: Option<(files::Enc, bool)>,
 }
 #[derive(Clone, Copy, Serialize, Deserialize, Default, PartialEq, Debug)]
 pub enum Mode { #[default] System, Light, Dark }
@@ -50,7 +52,13 @@ pub struct Settings { pub mode: Mode, pub light: String, pub dark: String, pub a
     pub wrap: bool, pub numbers: bool, pub spell: bool, pub speed_up: bool, pub shelf: bool, /// File, Edit and View above the tabs. Macs have theirs at the top of the screen.
     pub menu_bar: bool, /// Slimmer tabs, lists and bars.
     pub compact: bool, pub status: StatusBar, pub zoom: f32, /// The size of the whole window's contents.
-    pub ui: f32, pub font: String, pub font_size: f32, pub frame: Option<Frame> }
+    pub ui: f32, pub font: String, pub font_size: f32, pub frame: Option<Frame>,
+    /// How many spaces Tab makes, or whether it types a tab character.
+    pub tab: usize, pub tabs: bool,
+    /// Above every other window. And the keys that show or hide tPad from anywhere, empty for none.
+    pub on_top: bool, pub hotkey: String,
+    /// Files opened or saved, the latest first.
+    pub recent: Vec<PathBuf> }
 /// What the bar at the bottom shows. With nothing picked there is no bar.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
@@ -63,7 +71,7 @@ impl StatusBar {
     pub fn any(&self) -> bool { let mut s = self.clone(); Self::PARTS.iter().any(|p| *p.1(&mut s)) }
 }
 impl Default for Settings {
-    fn default() -> Self { Settings { mode: Mode::System, light: "Light".into(), dark: "tFiles".into(), accent: String::new(), beside: None, beside_left: false, split: 0.5, wrap: true, numbers: false, spell: true, speed_up: true, shelf: false, menu_bar: false, compact: false, status: StatusBar::default(), zoom: 1.0, ui: 1.0, font: crate::os::FONT.into(), font_size: 14.0, frame: None } }
+    fn default() -> Self { Settings { mode: Mode::System, light: "Light".into(), dark: "tFiles".into(), accent: String::new(), beside: None, beside_left: false, split: 0.5, wrap: true, numbers: false, spell: true, speed_up: true, shelf: false, menu_bar: false, compact: false, tab: 4, tabs: false, on_top: false, hotkey: String::new(), recent: vec![], status: StatusBar::default(), zoom: 1.0, ui: 1.0, font: crate::os::FONT.into(), font_size: 14.0, frame: None } }
 }
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
 #[serde(default)]

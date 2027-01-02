@@ -31,3 +31,19 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev fontconfig fonts-dejavu
       - run: cargo test --locked
         working-directory: rune
+      # Windows keeps the taskbar list in a file of its own, which tests on a person's computer must leave alone.
+      - if: runner.os == 'Windows'
+        name: The taskbar list reaches Windows
+        shell: pwsh
+        working-directory: rune
+        run: |
+          cargo build --locked
+          $p = Start-Process target/debug/tpad.exe -PassThru
+          $found = $false
+          foreach ($i in 1..30) {
+            Start-Sleep 1
+            $found = @(Get-ChildItem "$env:APPDATA/Microsoft/Windows/Recent/CustomDestinations" -ErrorAction Ignore | Where-Object { [Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($_.FullName)).Contains('--new') -or [Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($_.FullName), 1, $_.Length - 1).Contains('--new') }).Count -gt 0
+            if ($found) { break }
+          }
+          Stop-Process $p -ErrorAction Ignore
+          if (-not $found) { throw 'No taskbar list with "--new" was written' }

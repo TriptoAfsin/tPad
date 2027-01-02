@@ -24,6 +24,7 @@ Inside `rune/src`:
 | `ui.rs` | The view, a function of the state. Menus and the F1 list (`KEYS`) are here |
 | `settings.rs` | The settings dialog and its sections. A new setting also goes in `PAGES`, so the search box finds it |
 | `os.rs` | Everything that differs between Windows, macOS and Linux. Ask it instead of writing `cfg!` elsewhere |
+| `desk.rs` | tPad on the desktop: always on top, keys from anywhere, the taskbar list, printing |
 | `menus.rs` | The menu bar, one list for the Mac's own and the one in the window |
 | `assoc.rs`, `assoc_windows.rs` | Kinds of file, and adding them to Explorer. Its `KINDS` match the icons in `build.rs` and `scripts/icon.py` by order |
 | `store.rs` | Notes on disk, history search, settings |

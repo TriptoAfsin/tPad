@@ -1,6 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 //! tPad: a fast, light notepad for notes, code and quick thoughts.
-mod app; mod assoc; mod files; mod fonts; mod icons; mod lang; mod menus; mod os; mod store; mod textops; mod themes; mod ui;
+mod app; mod assoc; mod desk; mod files; mod fonts; mod icons; mod lang; mod menus; mod os; mod store; mod textops; mod themes; mod ui;
 use rune::{AppSpec, CpuFirst, Titlebar, WindowPlacement};
 use store::Frame;
 
@@ -24,6 +24,10 @@ fn main() {
             ("history", |s| { s.show_history(); s.query = rune::TextEdit::new("region"); s.search() }),
             ("settings", |s| s.panel = Some(app::Panel::Settings)),
             ("menu-bar", |s| { s.set.menu_bar = true; s.set.status.path = true; s.active = s.notes[1].meta.id; s.load_all(); s.cur_mut().meta.path = Some("D:/work/api/config.json".into()); s.bar.set_open_menu(Some("menus-menu-View")) }),
+            ("on-top", |s| s.set.on_top = true), ("drag", |s| s.drag = Some(app::Dragging { id: s.notes[1].meta.id, by: 1.7 })), ("closed", |s| { s.notice = Some(app::Notice { text: "Closed 12 notes".into(), fixes: vec![("Undo", app::Fix::BringBack)], until: None }) }),
+            ("pattern", |s| { s.find.open = true; s.find.replace = true; s.find.regex = true; s.find.q = rune::TextEdit::new("- \\[(.)\\]"); let n = s.cur().doc.text.len(); s.find.scope = Some((s.active, n / 3..n * 2 / 3, n)); s.refresh() }),
+            ("history-delete", |s| { s.show_history(); s.doomed = s.closed.first().map(|m| m.id); }),
+            ("window", |s| { s.set.on_top = true; s.set.hotkey = desk::HOTKEYS[0].into(); s.panel = Some(app::Panel::Window) }),
             ("compact", |s| s.set.compact = true), ("compact-shelf", |s| { s.set.compact = true; s.set.shelf = true }),
             ("keys", |s| s.panel = Some(app::Panel::Keys)),
             ("about", |s| s.panel = Some(app::Panel::About)),
@@ -58,11 +62,12 @@ fn main() {
         .on_open_args(|s: &mut app::App, a, tx| s.open_args(a, tx))
         // Finder and Linux desktops hand files over this way.
         .on_open_files(|s: &mut app::App, files, tx| for f in files { s.open_path(f, tx) })
-        .on_focus(|s, on, tx| if on { s.check_disk(tx) } else { s.flush() })
+        .on_focus(|s, on, tx| { s.focused = on; if on { s.check_disk(tx) } else { s.drag = None; s.flush() } })
         .on_close(|s, _| s.finish()).on_quit(|s, _| s.finish());
     if !headless && let Some(f) = app::saved_frame() {
         app = app.window_placement(WindowPlacement { position: f.at, content_position: f.at, content_size: f.size, scale: f.scale, maximized: f.max, ..WindowPlacement::default() });
     }
+    app = desk::install(app);
     if os::MAC { app = menus::install(app); }
     app.run();
 }

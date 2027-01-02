@@ -280,6 +280,44 @@ pub fn find(s: &str, q: &str, case: bool, word: bool) -> Vec<Range<usize>> {
         from[i]..last + s[last..].chars().next().map_or(0, char::len_utf8)
     }).filter(keep).collect()
 }
+/// The pattern someone typed into Find. `^` and `$` are the ends of a line.
+pub fn pattern(q: &str, case: bool, word: bool) -> Option<regex::Regex> {
+    let q = if word { format!(r"\b(?:{q})\b") } else { q.into() };
+    regex::RegexBuilder::new(&q).case_insensitive(!case).multi_line(true).size_limit(4 << 20).build().ok()
+}
+/// Where a pattern matches. Matches of nothing, as `x*` has everywhere, are left out.
+pub fn find_pattern(s: &str, re: &regex::Regex) -> Vec<Range<usize>> { re.find_iter(s).map(|m| m.range()).filter(|r| !r.is_empty()).collect() }
+/// What a match is replaced with: `$1` is its first group, and `\n` and `\t` are a new line and a tab.
+pub fn fill(re: &regex::Regex, s: &str, hit: &Range<usize>, with: &str) -> String {
+    let Some(c) = re.captures_at(s, hit.start).filter(|c| c.get(0).is_some_and(|m| m.range() == *hit)) else { return s[hit.clone()].into() };
+    let (mut out, mut w) = (String::new(), with.chars().peekable());
+    while let Some(x) = w.next() {
+        match (x, w.peek().copied()) {
+            ('\\', Some('n')) => { w.next(); out.push('\n') }
+            ('\\', Some('t')) => { w.next(); out.push('\t') }
+            ('\\', Some(y @ ('\\' | '$'))) => { w.next(); out.push(y) }
+            ('$', Some(d)) if d.is_ascii_digit() => { w.next(); out.push_str(c.get(d as usize - '0' as usize).map_or("", |m| m.as_str())) }
+            _ => out.push(x),
+        }
+    }
+    out
+}
+/// Puts comment marks on lines, or takes them off when every line has them. They line up at the smallest indent.
+pub fn toggle_comment(s: &str, open: &str, close: &str) -> String {
+    let full = |l: &&str| !l.trim().is_empty();
+    let pad = |l: &str| l.len() - l.trim_start().len();
+    let off = s.lines().filter(full).count() > 0 && s.lines().filter(full).all(|l| l.trim().starts_with(open) && l.trim_end().ends_with(close));
+    let at = s.lines().filter(full).map(pad).min().unwrap_or(0);
+    s.split('\n').map(|l| {
+        if l.trim().is_empty() { return l.to_string(); }
+        if !off { return if close.is_empty() { format!("{}{open} {}", &l[..at], &l[at..]) } else { format!("{}{open} {} {close}", &l[..at], &l[at..]) }; }
+        let (space, rest) = l.split_at(pad(l));
+        let rest = rest.strip_prefix(open).unwrap_or(rest);
+        let rest = rest.strip_prefix(' ').unwrap_or(rest);
+        let rest = if close.is_empty() { rest } else { let r = rest.trim_end(); let r = r.strip_suffix(close).unwrap_or(r); r.strip_suffix(' ').unwrap_or(r) };
+        format!("{space}{rest}")
+    }).collect::<Vec<_>>().join("\n")
+}
 pub fn count_words(s: &str) -> usize { s.split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric)).count() }
 
 /// The web or mail link around `at`. Nothing else counts as a link, so nothing else can be opened.
@@ -372,5 +410,25 @@ mod tests {
         let r: Vec<_> = unspelled(s, |_| false).into_iter().map(|r| &s[r]).collect();
         assert_eq!(r, ["\u{9ae}\u{9bf}\u{99f}\u{9bf}", "https://a.b"]);
         assert_eq!(unspelled(s, |l| l.contains(&"bn")).len(), 1);
+    }
+    #[test] fn patterns_find_and_fill() {
+        let re = pattern(r"(\w+)@(\w+)", false, false).unwrap();
+        let s = "ann@home, বাংলা@office";
+        let h = find_pattern(s, &re);
+        assert_eq!(h.len(), 2);
+        assert_eq!(fill(&re, s, &h[0], r"$2:$1\n"), "home:ann\n");
+        assert_eq!(fill(&re, s, &h[1], r"$2x \$1"), "officex $1");
+        assert!(pattern("(", false, false).is_none());
+        assert!(find_pattern("abc", &pattern("x*", false, false).unwrap()).is_empty());
+        assert_eq!(find_pattern("a\nb\nab", &pattern("^a$", false, false).unwrap()), [0..1]);
+        assert_eq!(find_pattern("cat category", &pattern("cat|dog", false, true).unwrap()), [0..3]);
+    }
+    #[test] fn comments_go_on_and_come_off() {
+        let s = "  a\n\n    b";
+        assert_eq!(toggle_comment(s, "//", ""), "  // a\n\n  //   b");
+        assert_eq!(toggle_comment("  // a\n\n  //   b", "//", ""), s);
+        assert_eq!(toggle_comment("#a\nb", "#", ""), "# #a\n# b", "one without a mark: all get one");
+        assert_eq!(toggle_comment("<p>", "<!--", "-->"), "<!-- <p> -->");
+        assert_eq!(toggle_comment("<!-- <p> -->", "<!--", "-->"), "<p>");
     }
 }

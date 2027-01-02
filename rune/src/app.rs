@@ -31,16 +31,23 @@ type Flying = std::sync::Arc<std::sync::Mutex<HashMap<u64, std::sync::Arc<str>>>
 enum Job { Text(u64, std::sync::Arc<str>), History(Vec<Meta>), Index(Box<Index>), Forget(u64), Done(mpsc::Sender<()>) }
 
 #[derive(Clone, PartialEq)]
-pub enum MenuKind { Editor, Tab(u64), Language }
+pub enum MenuKind { Editor, Tab(u64), Closed(u64), Language, Encoding, Ends }
+/// A tab being dragged, and how far the pointer has gone, in tabs.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Dragging { pub id: u64, pub by: f32 }
 pub struct Spelling { pub range: Range<usize>, pub word: String, pub fixes: Vec<String> }
 pub struct OpenMenu { pub at: (f32, f32), pub kind: MenuKind, pub sub: Option<&'static str>, pub link: Option<String>, pub spelling: Option<Spelling> }
 #[derive(Clone, Copy, PartialEq)]
-pub enum Panel { History, Settings, Editor, Notes, Types, Keys, About }
+pub enum Panel { History, Window, Settings, Editor, Notes, Types, Keys, About }
 #[derive(Clone, Copy, PartialEq)]
-pub enum Fix { Reload, KeepMine }
+pub enum Fix { Reload, KeepMine, BringBack }
 pub struct Notice { pub text: String, pub fixes: Vec<(&'static str, Fix)>, pub until: Option<f64> }
 #[derive(Default)]
-pub struct Find { pub open: bool, pub replace: bool, pub q: TextEdit, pub with: TextEdit, pub case: bool, pub word: bool, pub hits: Vec<Range<usize>>, seen: Option<(u64, u64, String, bool, bool)> }
+pub struct Find { pub open: bool, pub replace: bool, pub q: TextEdit, pub with: TextEdit, pub case: bool, pub word: bool, /// What was typed is a pattern, and if it doesn't read as one.
+    pub regex: bool, pub bad: bool, /// The only part of this note to look in, and the note's length when that was last right.
+    pub scope: Option<(u64, Range<usize>, usize)>,
+    /// What was selected when find opened. Stepping through matches selects each one, which would lose it.
+    was: Range<usize>, pub hits: Vec<Range<usize>>, seen: Option<(u64, u64, String, [bool; 3], Option<Range<usize>>)> }
 #[derive(Default, Clone, Copy)]
 pub struct Counts { pub words: usize, pub chars: usize, /// The size of the file it would save as.
     pub bytes: usize }
@@ -69,6 +76,18 @@ pub struct App {
     next: u64,
     pub set: Settings,
     pub themes: Vec<Theme>,
+    pub drag: Option<Dragging>,
+    /// The window has the keyboard.
+    pub focused: bool,
+    /// The last notes closed together, with the order of the tabs and the active one before that.
+    undo: Option<(Vec<u64>, Vec<u64>, u64)>,
+    /// The closed note whose delete button was pressed once.
+    pub doomed: Option<u64>,
+    /// An interface size that waits for the clicking to stop, and until when.
+    pub ui_next: Option<(f32, f64)>,
+    /// Notes in the order they were last shown, the latest last.
+    shown: Vec<u64>,
+    flags: Vec<String>,
     /// The tab under the pointer.
     pub over: Option<u64>,
     pub menu: Option<OpenMenu>,
@@ -112,7 +131,9 @@ const BIG: usize = 200_000;
 pub fn open() -> App {
     let store = Store::open();
     let ix = READ.lock().unwrap().take().unwrap_or_else(|| store.load());
-    App::with(store, ix, std::env::args_os().skip(1).map(PathBuf::from).filter(|p| p.is_file()).collect())
+    let mut a = App::with(store, ix, std::env::args_os().skip(1).map(PathBuf::from).filter(|p| p.is_file()).collect());
+    a.flags = std::env::args_os().skip(1).filter_map(|a| a.into_string().ok()).filter(|a| a.starts_with("--")).collect();
+    a
 }
 /// The notes read for the window's place, kept so launch reads them once.
 static READ: std::sync::Mutex<Option<Index>> = std::sync::Mutex::new(None);
@@ -130,7 +151,7 @@ impl App {
     pub fn new(store: Store, open_first: Vec<PathBuf>) -> Self { let ix = store.load(); Self::with(store, ix, open_first) }
     fn with(store: Store, ix: Index, open_first: Vec<PathBuf>) -> Self {
         let mut a = App {
-            themes: themes::all(&store.dir.join("themes")).0, over: None,
+            themes: themes::all(&store.dir.join("themes")).0, over: None, drag: None, focused: false, undo: None, doomed: None, ui_next: None, shown: vec![], flags: vec![],
             store, notes: vec![], closed: vec![], active: ix.active, next: ix.next, set: ix.settings,
             wheel: WheelRun::default(), menu: None, panel: None, goto: None, rename: None, notice: None, find: Find::default(), query: TextEdit::new(""), texts: HashMap::new(), hits: vec![],
             clear_armed: false, pick: 0, fonts: vec![], font_list: false, font_q: TextEdit::new(""), accent_q: TextEdit::new(""), set_q: TextEdit::new(""), types: crate::assoc::State::Off, counts: Counts::default(), unspelled: HashMap::new(), compare: None, diff: DiffState::default(), column: false, counted: None, dirty: HashSet::new(), since: None, due: 0.0, writer: None,
@@ -181,6 +202,7 @@ impl App {
         }
         if let Some(p) = self.notes[i].meta.path.clone() {
             if let Ok((s, e)) = std::fs::read(&p).map_err(|_| ()).and_then(|b| files::decode(&b).map_err(|_| ())) { self.notes[i].enc = e; self.notes[i].crlf = files::is_crlf(&s); }
+            if let Some((e, crlf)) = self.notes[i].meta.wants { self.notes[i].enc = e; self.notes[i].crlf = crlf; }
         }
     }
     /// The note in a pane. The fallback is never drawn: a pane only exists while its note does.
@@ -259,10 +281,27 @@ impl App {
         if self.set.beside == Some(id) { self.set.beside = Some(self.active); self.set.beside_left ^= true; }
         self.active = id;
         self.load(id);
+        self.put_away(id);
         self.find.seen = None;
         self.menu = None;
         self.mark(None, tx);
         self.check_disk(tx);
+    }
+    /// Lets go of the text of notes that were only looked at a while ago. It is on the disk, and comes back when they are shown.
+    /// A note edited since the start stays, with its undo steps.
+    fn put_away(&mut self, id: u64) {
+        const KEPT: usize = 4;
+        self.shown.retain(|x| *x != id);
+        self.shown.push(id);
+        if self.shown.len() <= KEPT { return; }
+        let old = self.shown.remove(0);
+        if self.set.beside == Some(old) || self.dirty.contains(&old) || self.flying.lock().unwrap().contains_key(&old) { return; }
+        let Some(n) = self.ix(old).map(|i| &mut self.notes[i]) else { return };
+        if !n.loaded || n.temp || n.meta.dirty || n.doc.content_revision() != 0 { return; }
+        n.meta.caret = n.doc.range().0;
+        n.doc = editor(String::new());
+        n.loaded = false;
+        self.unspelled.remove(&old);
     }
     pub fn new_note(&mut self, text: &str, tx: &mut Tx) -> u64 {
         let id = self.push_note();
@@ -306,20 +345,92 @@ impl App {
         self.closed.push(m);
         self.history_changed = true;
     }
+    /// Takes a closed note out of history for good. A file it was opened from stays.
+    pub fn delete_closed(&mut self, id: u64, tx: &mut Tx) {
+        self.doomed = None;
+        let before = self.closed.len();
+        self.closed.retain(|m| m.id != id);
+        if self.closed.len() == before { return; }
+        self.texts.remove(&id);
+        self.job(Job::Forget(id));
+        self.history_changed = true;
+        if self.panel == Some(Panel::History) { let at = self.pick; self.search(); self.pick = at.min(self.hits.len().saturating_sub(1)); }
+        self.mark(None, tx);
+    }
     pub fn reopen(&mut self, id: Option<u64>, tx: &mut Tx) {
         let id = id.or_else(|| self.closed.iter().max_by_key(|m| (m.closed, m.id)).map(|m| m.id));
         let Some(id) = id else { return };
         if self.ix(id).is_some_and(|i| self.notes[i].dying.is_none()) { return self.select(id, tx); }
-        let Some(c) = self.closed.iter().position(|m| m.id == id) else { return };
+        if self.bring_back(id, tx) { self.select(id, tx); }
+    }
+    /// Makes a closed note a tab again, without showing it.
+    fn bring_back(&mut self, id: u64, tx: &mut Tx) -> bool {
+        let Some(c) = self.closed.iter().position(|m| m.id == id) else { return false };
         let mut m = self.closed.remove(c);
         self.history_changed = true;
         m.closed = None;
         // It may still be animating out, with its text only now being written: take it back as it is.
         if let Some(i) = self.ix(id) { self.notes[i].dying = None; self.notes[i].meta = m; }
         else { let mut n = note(m); n.born = Some(tx.clock()); self.notes.push(n); tx.wake_after(Duration::from_millis(1)); }
-        self.select(id, tx);
+        self.mark(None, tx);
+        true
     }
-    pub fn close_many(&mut self, ids: Vec<u64>, tx: &mut Tx) { for id in ids { self.close(id, tx); } }
+    pub fn close_many(&mut self, ids: Vec<u64>, tx: &mut Tx) {
+        let (order, active) = (self.live().map(|n| n.meta.id).collect(), self.active);
+        for id in &ids { self.close(*id, tx); }
+        // Empty notes are gone, and there is nothing of them to bring back.
+        let ids: Vec<u64> = ids.into_iter().filter(|id| self.closed.iter().any(|m| m.id == *id)).collect();
+        if ids.is_empty() { return; }
+        let text = if ids.len() == 1 { "Closed 1 note".to_string() } else { format!("Closed {} notes", ids.len()) };
+        self.undo = Some((ids, order, active));
+        tx.wake_after(Duration::from_millis(10_050));
+        self.notice = Some(Notice { text, fixes: vec![("Undo", Fix::BringBack)], until: Some(tx.clock() + 10.0) });
+    }
+    /// The notes closed together come back where they were.
+    fn undo_close(&mut self, tx: &mut Tx) {
+        self.notice = None;
+        let Some((ids, order, active)) = self.undo.take() else { return };
+        for id in ids { self.bring_back(id, tx); }
+        // Tabs opened since stay at the end.
+        self.notes.sort_by_key(|n| (!n.meta.pinned, order.iter().position(|id| *id == n.meta.id).unwrap_or(usize::MAX)));
+        self.select(active, tx);
+    }
+    /// A tab's place, the place it would be dropped at, and how far it has been dragged, in tabs. Pinned ones keep to their own end.
+    pub fn slot(&self) -> Option<(usize, usize, f32)> {
+        let d = self.drag?;
+        let from = self.live().position(|n| n.meta.id == d.id)?;
+        let pins = self.live().filter(|n| n.meta.pinned).count();
+        let (lo, hi) = if from < pins { (0, pins) } else { (pins, self.live().count()) };
+        let by = d.by.clamp(lo as f32 - from as f32, (hi - 1) as f32 - from as f32);
+        Some((from, (from as f32 + by).round() as usize, by))
+    }
+    /// Dragging a tab, or a note in the shelf. `by` is how far the pointer went, in tabs.
+    pub fn drag_tab(&mut self, id: u64, phase: rune::Phase, by: f32, far: bool, cancelled: bool, tx: &mut Tx) {
+        match phase {
+            rune::Phase::Move if far || self.drag.is_some() => self.drag = Some(Dragging { id, by }),
+            rune::Phase::Up => {
+                let slot = self.slot();
+                if self.drag.take().is_some() && !cancelled && let Some((_, to, _)) = slot { self.move_note(id, to, tx); }
+            }
+            _ => {}
+        }
+    }
+    /// Puts a tab at another place among the open ones.
+    fn move_note(&mut self, id: u64, to: usize, tx: &mut Tx) {
+        let ids: Vec<u64> = self.live().map(|n| n.meta.id).collect();
+        let (Some(from), Some(i), Some(&there)) = (ids.iter().position(|x| *x == id), self.ix(id), ids.get(to)) else { return };
+        if from == to || self.cur_pinned(id) != self.cur_pinned(there) { return; }
+        let n = self.notes.remove(i);
+        let at = self.ix(there).map_or(self.notes.len(), |j| if to > from { j + 1 } else { j });
+        self.notes.insert(at, n);
+        self.mark(None, tx);
+    }
+    fn cur_pinned(&self, id: u64) -> bool { self.ix(id).is_some_and(|i| self.notes[i].meta.pinned) }
+    /// One place to the left or right, from the keyboard.
+    pub fn nudge(&mut self, back: bool, tx: &mut Tx) {
+        let Some(at) = self.live().position(|n| n.meta.id == self.active) else { return };
+        if let Some(to) = if back { at.checked_sub(1) } else { Some(at + 1) } { self.move_note(self.active, to, tx); tx.scroll_into_view(self.tab_name(self.active)); }
+    }
     pub fn others(&self, id: u64, right_only: bool) -> Vec<u64> {
         let at = self.live().position(|n| n.meta.id == id).unwrap_or(0);
         self.live().enumerate().filter(|(i, n)| n.meta.id != id && !n.meta.pinned && (!right_only || *i > at)).map(|(_, n)| n.meta.id).collect()
@@ -393,7 +504,7 @@ impl App {
     }
     /// Edits that the writer hasn't been handed yet.
     pub fn saving(&self, id: u64) -> bool { self.dirty.contains(&id) && self.ix(id).is_some_and(|i| self.notes[i].meta.path.is_none()) }
-    pub fn mark_settings(&mut self, tx: &mut Tx) { self.mark(None, tx); }
+    pub fn mark_settings(&mut self, tx: &mut Tx) { crate::desk::on_top(self.set.on_top); self.mark(None, tx); }
     #[cfg(test)] pub fn waiting(&self, id: u64) -> Option<String> { self.flying.lock().unwrap().get(&id).map(|t| t.to_string()) }
     /// As if the disk hadn't got to this text yet.
     #[cfg(test)] pub fn wait_for_disk(&self, id: u64, text: &str) { self.flying.lock().unwrap().insert(id, text.into()); }
@@ -443,9 +554,11 @@ impl App {
         let ix = Box::new(self.index());
         self.job(Job::Index(ix));
         self.since = None;
+        crate::desk::jump_list(self);
     }
     /// Writes everything and waits for it, before the window goes.
     pub fn finish(&mut self) {
+        if let Some((size, _)) = self.ui_next.take() { self.set.ui = size; }
         self.flush();
         let (tx, rx) = mpsc::channel();
         self.job(Job::Done(tx));
@@ -456,6 +569,9 @@ impl App {
         if !self.started {
             self.started = true;
             for p in std::mem::take(&mut self.open_first) { self.open_path(&p, tx); }
+            for f in std::mem::take(&mut self.flags) { self.flag(&f, tx); }
+            crate::desk::on_top(self.set.on_top);
+            if !self.set.hotkey.is_empty() { crate::desk::hotkey(&self.set.hotkey); }
             self.focus_editor(tx);
             hit = true;
         }
@@ -463,6 +579,7 @@ impl App {
         let before = self.notes.len();
         self.notes.retain(|n| n.dying.is_none_or(|d| now < d + ANIM));
         hit |= before != self.notes.len();
+        if let Some((size, at)) = self.ui_next && now >= at { self.ui_next = None; self.set.ui = size; self.mark(None, tx); hit = true; }
         if self.since.is_some() && now >= self.due { self.flush(); }
         if let Some(e) = self.failed.lock().unwrap().take() { self.notice = Some(Notice { text: format!("Couldn't save your notes: {e}"), fixes: vec![], until: None }); hit = true; }
         if self.notice.as_ref().is_some_and(|n| n.until.is_some_and(|u| now >= u)) { self.notice = None; hit = true; }
@@ -493,9 +610,41 @@ impl App {
             }
         }
         if self.find.open {
-            let key = (id, rev, self.find.q.text.to_string(), self.find.case, self.find.word);
-            if self.find.seen.as_ref() != Some(&key) { self.find.hits = t::find(&self.cur().doc.text, &key.2, key.3, key.4); self.find.seen = Some(key); }
+            self.keep_scope();
+            let f = &self.find;
+            let key = (id, rev, f.q.text.to_string(), [f.case, f.word, f.regex], f.scope.as_ref().map(|s| s.1.clone()));
+            if f.seen.as_ref() != Some(&key) {
+                let (s, re) = (&self.cur().doc.text, self.pattern());
+                let bad = self.find.regex && !key.2.is_empty() && re.is_none();
+                let mut hits = if key.2.is_empty() || bad { vec![] } else if let Some(re) = re { t::find_pattern(s, &re) } else { t::find(s, &key.2, key.3[0], key.3[1]) };
+                if let Some(r) = &key.4 { hits.retain(|h| h.start >= r.start && h.end <= r.end); }
+                (self.find.hits, self.find.bad, self.find.seen) = (hits, bad, Some(key));
+            }
         }
+    }
+    fn pattern(&self) -> Option<regex::Regex> { let f = &self.find; if f.regex && !f.q.text.is_empty() { t::pattern(&f.q.text, f.case, f.word) } else { None } }
+    /// The part being searched grows and shrinks with what is typed in it, and moves with what is typed before it.
+    fn keep_scope(&mut self) {
+        let Some((id, mut r, len)) = self.find.scope.take().filter(|s| s.0 == self.active) else { return };
+        let d = &self.cur().doc;
+        let (now, caret) = (d.text.len(), d.range().1);
+        if now != len {
+            let by = |n: usize| (n + now).saturating_sub(len);
+            if caret <= by(r.start) { r.start = by(r.start); r.end = by(r.end); } else if caret <= r.end.max(by(r.end)) { r.end = by(r.end); }
+        }
+        let snap = |n: usize| { let mut n = n.min(now); while !d.text.is_char_boundary(n) { n -= 1; } n };
+        let (a, b) = (snap(r.start), snap(r.end));
+        self.find.scope = Some((id, a..b.max(a), now));
+    }
+    /// Looks only in the selection, or in the whole note again.
+    pub fn find_within(&mut self, tx: &mut Tx) {
+        if self.find.scope.take().is_none() {
+            let d = &self.cur().doc;
+            let (a, b) = d.range();
+            let r = if a == b || self.find.hits.contains(&(a..b)) { self.find.was.clone() } else { a..b };
+            if r.is_empty() || r.end > d.text.len() { self.say("Select the text to look in first", Some(tx)); } else { self.find.scope = Some((self.active, r, d.text.len())); }
+        }
+        self.refresh();
     }
     pub fn say(&mut self, text: impl Into<String>, tx: Option<&mut Tx>) {
         let until = tx.map(|tx| { tx.wake_after(Duration::from_millis(5050)); tx.clock() + 5.0 });
@@ -562,7 +711,7 @@ impl App {
         let known = self.live().find(|n| n.meta.path.as_ref() == Some(&p)).map(|n| n.meta.id);
         if let Some(id) = known { return self.select(id, tx); }
         let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let b = match std::fs::read(&p) { Ok(b) => b, Err(e) => return self.say(format!("Couldn't open {name}: {e}"), Some(tx)) };
+        let b = match std::fs::read(&p) { Ok(b) => b, Err(e) => { self.set.recent.retain(|r| *r != p); return self.say(format!("Couldn't open {name}: {e}"), Some(tx)) } };
         let (s, enc) = match files::decode(&b) { Ok(x) => x, Err(e) => return self.say(format!("{name} wasn't opened. {e}"), Some(tx)) };
         let blank = { let n = self.cur(); n.loaded && n.doc.text.is_empty() && n.meta.path.is_none() && n.meta.name.is_none() && !n.temp };
         let id = if blank { self.active } else { self.new_note("", tx) };
@@ -574,9 +723,38 @@ impl App {
         n.meta.title = store::first_line(&s);
         n.meta.lang = lang::from_name(&name).map(String::from);
         n.meta.disk = files::hash(&b);
-        n.meta.path = Some(p);
+        n.meta.path = Some(p.clone());
+        self.recall(p);
         self.recount(id);
         self.mark(Some(id), tx);
+    }
+    /// Puts a file at the top of the recent ones.
+    fn recall(&mut self, p: PathBuf) { self.set.recent.retain(|r| *r != p); self.set.recent.insert(0, p); self.set.recent.truncate(10); }
+    /// The recent files, each with a name that tells it from the others.
+    pub fn recent(&self) -> Vec<(String, PathBuf)> {
+        let name = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        self.set.recent.iter().map(|p| {
+            let n = name(p);
+            let twice = self.set.recent.iter().filter(|q| name(q) == n).count() > 1;
+            (if twice { format!("{n} ({})", p.parent().map_or(String::new(), name)) } else { n }, p.clone())
+        }).collect()
+    }
+    /// Another encoding or other line endings, from the next save on.
+    pub fn save_as_format(&mut self, enc: Enc, crlf: bool, tx: &mut Tx) {
+        let id = self.active;
+        let n = self.cur_mut();
+        if n.meta.path.is_some() && (n.enc, n.crlf) != (enc, crlf) {
+            (n.enc, n.crlf, n.meta.wants, n.meta.dirty) = (enc, crlf, Some((enc, crlf)), true);
+            self.counted = None;
+            self.mark(Some(id), tx);
+            self.say(format!("{} saves it as {}, {}", crate::os::keys("Ctrl+S"), enc.label(), if crlf { "CRLF" } else { "LF" }), Some(tx));
+        }
+        self.focus_editor(tx);
+    }
+    pub fn print(&mut self, tx: &mut Tx) {
+        let n = self.cur();
+        if n.doc.text.trim().is_empty() { return self.say("There's nothing to print yet", Some(tx)); }
+        crate::desk::print(n.title(), n.doc.text.to_string(), self.set.font.clone());
     }
     pub fn save(&mut self, save_as: bool, tx: &mut Tx) {
         let n = self.cur();
@@ -598,16 +776,17 @@ impl App {
         let n = &self.notes[i];
         let old = std::fs::read(&p);
         if !chosen && old.as_ref().is_ok_and(|b| files::hash(b) != n.meta.disk) { return self.conflict(); }
-        let old = if n.meta.path.as_ref() == Some(&p) { old.ok().and_then(|b| files::decode(&b).ok()).map_or(String::new(), |x| x.0) } else { String::new() };
+        let old = if n.meta.path.as_ref() == Some(&p) && n.meta.wants.is_none() { old.ok().and_then(|b| files::decode(&b).ok()).map_or(String::new(), |x| x.0) } else { String::new() };
         let bytes = files::encode(&files::restore_eol(&old, &n.doc.text, n.crlf), n.enc);
         let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
         match files::write_atomic(&p, &bytes) {
             Ok(()) => {
                 let n = &mut self.notes[i];
                 n.meta.disk = files::hash(&bytes);
-                n.meta.dirty = false;
+                (n.meta.dirty, n.meta.wants) = (false, None);
                 if n.meta.path.as_ref() != Some(&p) { if let Some(l) = lang::from_name(&name) { n.meta.lang = Some(l.into()); } n.meta.path = Some(p); n.meta.name = None; }
                 let p = n.meta.path.clone();
+                if let Some(p) = p.clone() { self.recall(p); }
                 self.mark(Some(id), tx);
                 self.say(format!("Saved {name}"), Some(tx));
                 if let Some(p) = p && p.parent() == Some(self.themes_dir().as_path()) { self.use_theme_file(&p, tx); }
@@ -626,6 +805,7 @@ impl App {
         if n.meta.dirty { self.conflict() } else { self.fix(Fix::Reload, tx) }
     }
     pub fn fix(&mut self, f: Fix, tx: &mut Tx) {
+        if f == Fix::BringBack { return self.undo_close(tx); }
         self.notice = None;
         let Some(b) = self.cur().meta.path.as_ref().and_then(|p| std::fs::read(p).ok()) else { return };
         let id = self.active;
@@ -638,7 +818,7 @@ impl App {
             let mut c = c.min(n.doc.text.len());
             while !n.doc.text.is_char_boundary(c) { c -= 1; }
             n.doc.set_caret(c);
-            n.meta.dirty = false;
+            (n.meta.dirty, n.meta.wants) = (false, None);
         }
         n.meta.disk = files::hash(&b);
         self.mark(Some(id), tx);
@@ -663,6 +843,7 @@ impl App {
         self.set_q = TextEdit::new("");
         self.menu = None;
         self.clear_armed = false;
+        self.doomed = None;
         self.font_list = false;
         self.panel = if self.panel == Some(p) { None } else { Some(p) };
         match self.panel {
@@ -689,10 +870,16 @@ impl App {
         for n in self.notes.iter().filter(|n| n.dying.is_none()) { if n.loaded { self.texts.insert(n.meta.id, n.doc.text.to_string()); } all.push(n.meta.clone()); }
         all.extend(self.closed.iter().cloned());
         self.pick = 0;
+        self.doomed = None;
         self.hits = store::search(&all, &self.texts, self.query.text.trim());
     }
     /// Up and Down in the notes list, while the words typed stay in the search box.
     pub fn pick_key(&mut self, e: &KeyEvent, tx: &mut Tx) -> bool {
+        // Shift+Delete twice takes the picked note out of history, as the button on its row does.
+        if e.key == Key::Delete && e.mods == (rune::Mods { shift: true, ..Default::default() }) && let Some(id) = self.hits.get(self.pick).map(|h| h.id).filter(|id| self.closed.iter().any(|m| m.id == *id)) {
+            if self.doomed == Some(id) { self.delete_closed(id, tx) } else { self.doomed = Some(id) }
+            return true;
+        }
         if self.hits.is_empty() || e.mods != Default::default() || !matches!(e.key, Key::Up | Key::Down) { return false; }
         self.pick = if e.key == Key::Up { self.pick.saturating_sub(1) } else { (self.pick + 1).min(self.hits.len().min(200) - 1) };
         tx.scroll_into_view(format!("hit-{}", self.hits[self.pick].id));
@@ -709,6 +896,8 @@ impl App {
     pub fn open_goto(&mut self, tx: &mut Tx) { self.find.open = false; self.goto = Some(TextEdit::new("")); tx.focus_when_shown("goto-q", false) }
     pub fn open_find(&mut self, replace: bool, tx: &mut Tx) {
         let s = self.cur().doc.selected().to_string();
+        let (a, b) = self.cur().doc.range();
+        if !self.find.open { self.find.was = a..b; }
         if !s.is_empty() && !s.contains('\n') { self.find.q = TextEdit::new(s.clone()); }
         let n = self.find.q.text.len();
         self.find.q.set_selection(0, n);
@@ -716,7 +905,7 @@ impl App {
         self.refresh();
         tx.focus_when_shown("find-q", false);
     }
-    pub fn close_find(&mut self, tx: &mut Tx) { self.find.open = false; self.focus_editor(tx); }
+    pub fn close_find(&mut self, tx: &mut Tx) { self.find.open = false; self.find.scope = None; self.focus_editor(tx); }
     pub fn hit_at(&self) -> Option<usize> { let (a, b) = self.cur().doc.range(); self.find.hits.iter().position(|h| h.start == a && h.end == b) }
     pub fn show_hit(&mut self, i: usize, tx: &mut Tx) {
         let Some(r) = self.find.hits.get(i).cloned() else { return };
@@ -732,19 +921,21 @@ impl App {
     }
     pub fn replace_one(&mut self, tx: &mut Tx) {
         self.refresh();
-        if let Some(i) = self.hit_at() { let (r, w) = (self.find.hits[i].clone(), self.find.with.text.to_string()); self.edit(r, &w, None, tx); }
+        if let Some(i) = self.hit_at() { let r = self.find.hits[i].clone(); let w = self.pattern().map_or_else(|| self.find.with.text.to_string(), |re| t::fill(&re, &self.cur().doc.text, &r, &self.find.with.text)); self.edit(r, &w, None, tx); }
         self.find_step(false, tx);
     }
     pub fn replace_all(&mut self, tx: &mut Tx) {
         self.refresh();
         let n = self.find.hits.len();
         if n == 0 { return; }
-        let (s, w) = (&self.cur().doc.text, &self.find.with.text);
+        let (s, w, re) = (&self.cur().doc.text, &self.find.with.text, self.pattern());
         let mut out = String::with_capacity(s.len());
         let mut at = 0;
-        for h in &self.find.hits { out.push_str(&s[at..h.start]); out.push_str(w); at = h.end; }
+        for h in &self.find.hits { out.push_str(&s[at..h.start]); match &re { Some(re) => out.push_str(&t::fill(re, s, h, w)), None => out.push_str(w) } at = h.end; }
         out.push_str(&s[at..]);
         let all = 0..s.len();
+        // Every match was inside the part being searched, so that is what grew or shrank.
+        if let Some((_, r, len)) = &mut self.find.scope { r.end = r.end + out.len() - all.end; *len = out.len(); }
         self.edit(all, &out, Some((0, 0)), tx);
         self.say(format!("Replaced {n}"), Some(tx));
     }
@@ -772,12 +963,14 @@ impl App {
         self.set.zoom = if by == 0.0 { 1.0 } else { ((self.set.zoom + by) * 10.0).round().clamp(5.0, 40.0) / 10.0 };
         self.mark(None, tx);
     }
-    /// A step larger or smaller for everything in the window.
+    /// A step larger or smaller for everything in the window. It waits a moment, or the button would move away under the pointer between two clicks.
     pub fn resize_ui(&mut self, up: bool, tx: &mut Tx) {
-        let now = UI_SIZES.iter().position(|k| *k >= self.set.ui - 0.01).unwrap_or(UI_SIZES.len() - 1);
-        self.set.ui = UI_SIZES[if up { (now + 1).min(UI_SIZES.len() - 1) } else { now.saturating_sub(1) }];
-        self.mark(None, tx);
+        let now = UI_SIZES.iter().position(|k| *k >= self.ui_size() - 0.01).unwrap_or(UI_SIZES.len() - 1);
+        self.ui_next = Some((UI_SIZES[if up { (now + 1).min(UI_SIZES.len() - 1) } else { now.saturating_sub(1) }], tx.clock() + 0.6));
+        tx.wake_after(Duration::from_millis(610));
     }
+    /// The size picked, also while the window hasn't taken it yet.
+    pub fn ui_size(&self) -> f32 { self.ui_next.map_or(self.set.ui, |n| n.0) }
     pub fn font_size(&mut self, by: f32, tx: &mut Tx) { self.set.font_size = (self.set.font_size + by).clamp(9.0, 32.0); self.mark(None, tx); }
     pub fn toggle_fonts(&mut self, tx: &mut Tx) {
         self.font_list ^= true;
@@ -839,6 +1032,10 @@ impl App {
         let d = &self.cur().doc;
         let (a, b) = d.range();
         match &e.key {
+            // With several cursors the editor itself puts a line break at each.
+            Key::Enter if !m.cmd && d.has_extra_carets() => false,
+            Key::Up | Key::Down if m.cmd && m.alt && !m.shift => { let d = &mut self.cur_mut().doc; if e.key == Key::Up { d.add_caret_above(None) } else { d.add_caret_below(None) }; true }
+            Key::PageUp | Key::PageDown if m.cmd && m.shift => { self.nudge(e.key == Key::PageUp, tx); true }
             Key::Enter if m.cmd => { self.task(tx); true }
             Key::Enter if !m.shift && !m.alt && a == b && self.cur().prose() => match t::list_enter(&d.text, a) {
                 Some(x) => { let c = x.range.start + x.with.len(); self.edit(x.range, &x.with, Some((c, c)), tx); true }
@@ -863,6 +1060,20 @@ impl App {
         let s = format!("{}\n", &d.text[r.clone()]);
         let by = if up { 0 } else { s.len() };
         self.edit(r.start..r.start, &s, Some((a + by, b + by)), tx);
+    }
+    /// Comments the selected lines, or takes the marks off again.
+    pub fn comment(&mut self, tx: &mut Tx) {
+        let Some((open, close)) = lang::comment(self.cur().lang()) else { return self.say(format!("{} has no comments", lang::label(self.cur().lang())), Some(tx)) };
+        let d = &self.cur().doc;
+        let (a, b) = d.range();
+        let r = t::line_block(&d.text, a..b);
+        let new = t::toggle_comment(&d.text[r.clone()], open, close);
+        // One cursor keeps its place in the text. A selection becomes the lines it touched.
+        let at = (a + new.len()).saturating_sub(r.len()).clamp(r.start, r.start + new.len());
+        let at = if close.is_empty() { at } else if new.len() > r.len() { (a + open.len() + 1).min(r.start + new.len()) } else { a.saturating_sub(open.len() + 1).max(r.start).min(r.start + new.len()) };
+        let at = (0..=at).rev().find(|i| *i <= r.start || new.is_char_boundary(i - r.start)).unwrap_or(r.start);
+        let sel = if a == b { (at, at) } else { (r.start, r.start + new.len()) };
+        if new != d.text[r.clone()] { self.edit(r, &new, Some(sel), tx); }
     }
     fn cut_line(&mut self, tx: &mut Tx) {
         let d = &self.cur().doc;
@@ -915,6 +1126,8 @@ impl App {
             Key::Function(7) => { self.diff.next_hunk(!sh, tx); }
             Key::Escape if self.goto.is_some() => self.goto_end(false, tx),
             Key::Escape if self.find.open => self.close_find(tx),
+            Key::Escape if self.cur_mut().doc.clear_extra_carets() => {}
+            Key::PageUp | Key::PageDown if m.cmd && sh => self.nudge(e.key == Key::PageUp, tx),
             Key::Tab if m.ctrl => self.step_tab(sh, tx),
             Key::ContextMenu if self.on_page(tx) => self.menu_by_key(tx),
             Key::Function(10) if sh && self.on_page(tx) => self.menu_by_key(tx),
@@ -947,6 +1160,9 @@ impl App {
                 ('d', true) => { self.duplicate(self.active, tx); }
                 ('e', false) => self.google(tx),
                 ('g', false) => self.open_goto(tx),
+                ('j', false) if tx.text_focused() => { self.cur_mut().doc.add_next_occurrence(); }
+                ('/', _) if tx.text_focused() => self.comment(tx),
+                ('a', true) => { self.set.on_top ^= true; self.mark_settings(tx) }
                 ('c', true) => self.copy_block(tx),
                 ('j', true) => self.apply(false, t::json_format, tx),
                 ('u', up) if tx.text_focused() => self.apply(false, |x| Ok(if up { x.to_uppercase() } else { x.to_lowercase() }), tx),
@@ -967,6 +1183,12 @@ impl App {
         let cwd = a.cwd.unwrap_or_default();
         let files: Vec<PathBuf> = a.args.iter().map(|p| cwd.join(p)).filter(|p| p.is_file()).collect();
         for p in files { self.open_path(&p, tx); }
+        for f in a.args.iter().filter_map(|a| a.to_str()) { self.flag(f, tx); }
+    }
+    /// What the taskbar's right-click list starts tPad with.
+    pub fn flag(&mut self, f: &str, tx: &mut Tx) {
+        if f == "--new" { self.new_note("", tx); }
+        if let Some(id) = f.strip_prefix("--note=").and_then(|n| n.parse().ok()) { self.reopen(Some(id), tx); }
     }
 }
 pub const UI_SIZES: [f32; 8] = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];

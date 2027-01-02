@@ -362,13 +362,249 @@ fn body(rt: &Runtime<App>) -> String { rt.state.cur().doc.text.to_string() }
     let d = dir("ui-size");
     let mut rt = start(&d, vec![]);
     press(&mut rt, Key::Command(','), ctrl()); run(&mut rt, 20);
-    rt.click("ui-more"); run(&mut rt, 20);
+    rt.click("ui-more"); run(&mut rt, 4);
+    assert_eq!((rt.state.ui_size(), rt.state.set.ui), (1.1, 1.0), "the button stays put between two clicks");
+    run(&mut rt, 60);
     assert_eq!(rt.state.set.ui, 1.1);
-    for want in [1.25, 1.5, 1.75, 2.0, 2.0] { rt.update(|s, tx| s.resize_ui(true, tx)); run(&mut rt, 20); assert_eq!(rt.state.set.ui, want); }
-    for _ in 0..9 { rt.update(|s, tx| s.resize_ui(false, tx)); run(&mut rt, 20); }
+    for want in [1.25, 1.5, 1.75, 2.0, 2.0] { rt.update(|s, tx| s.resize_ui(true, tx)); run(&mut rt, 60); assert_eq!(rt.state.set.ui, want); }
+    for _ in 0..9 { rt.update(|s, tx| s.resize_ui(false, tx)); run(&mut rt, 60); }
     assert_eq!(rt.state.set.ui, 0.8);
     rt.state.finish();
     assert_eq!(start(&d, vec![]).state.set.ui, 0.8, "kept for next time");
+    std::fs::remove_dir_all(&d).unwrap();
+}
+/// Opens notes with these texts, each in its own tab, and gives their numbers.
+fn several(rt: &mut Runtime<App>, texts: &[&str]) -> Vec<u64> {
+    texts.iter().enumerate().map(|(i, t)| { if i > 0 { press(rt, Key::Command('t'), ctrl()); } typed(rt, t); run(rt, 20); rt.state.active }).collect()
+}
+fn order(rt: &Runtime<App>) -> Vec<u64> { rt.state.live().map(|n| n.meta.id).collect() }
+/// Drags with the mouse from the middle of something, `by` a distance.
+fn drag(rt: &mut Runtime<App>, key: &str, by: (f32, f32)) {
+    let [x, y, w, h] = rt.presented(key).unwrap().0;
+    let (x, y) = (x + w * 0.4, y + h * 0.5);
+    rt.pointer_down(x, y);
+    for i in 1..=8 { rt.pointer_move(x + by.0 * i as f32 / 8.0, y + by.1 * i as f32 / 8.0); run(rt, 2); }
+    rt.pointer_up(x + by.0, y + by.1); run(rt, 30);
+}
+#[test] fn tabs_are_dragged_into_a_new_order_that_is_kept() {
+    let d = dir("drag");
+    let mut rt = start(&d, vec![]);
+    let n = several(&mut rt, &["a", "b", "c", "d"]);
+    let w = rt.presented(&format!("tab-{}", n[0])).unwrap().0[2];
+    drag(&mut rt, &format!("tab-{}", n[0]), (w * 2.1, 0.0));
+    assert_eq!(order(&rt), [n[1], n[2], n[0], n[3]]);
+    drag(&mut rt, &format!("tab-{}", n[3]), (-w * 9.0, 0.0));
+    assert_eq!(order(&rt), [n[3], n[1], n[2], n[0]], "past the edge is the first place");
+    drag(&mut rt, &format!("tab-{}", n[1]), (3.0, 0.0));
+    assert_eq!((order(&rt), rt.state.active), (vec![n[3], n[1], n[2], n[0]], n[1]), "a small slip is still a click");
+    // Pinned tabs keep to their own end.
+    press(&mut rt, Key::Command('p'), Mods { shift: true, ..ctrl() }); run(&mut rt, 20);
+    drag(&mut rt, &format!("tab-{}", n[1]), (w * 3.0, 0.0));
+    assert_eq!(order(&rt)[0], n[1]);
+    rt.update(|s, tx| s.select(n[2], tx)); run(&mut rt, 20);
+    press(&mut rt, Key::PageDown, Mods { shift: true, ..ctrl() });
+    assert_eq!(order(&rt), [n[1], n[3], n[0], n[2]]);
+    press(&mut rt, Key::Command('e'), Mods { shift: true, ..ctrl() }); run(&mut rt, 30);
+    drag(&mut rt, &format!("row-{}", n[2]), (0.0, -35.0));
+    assert_eq!(order(&rt), [n[1], n[3], n[2], n[0]], "the shelf too");
+    rt.state.finish();
+    let rt = start(&d, vec![]);
+    assert_eq!(order(&rt), [n[1], n[3], n[2], n[0]]);
+    assert_eq!(rt.state.live().count(), 4);
+    std::fs::remove_dir_all(&d).unwrap();
+}
+#[test] fn closing_many_can_be_undone() {
+    let d = dir("undo-close");
+    let mut rt = start(&d, vec![]);
+    let n = several(&mut rt, &["a", "b", "c", "d"]);
+    rt.update(|s, tx| { s.select(n[1], tx); let all = s.others(n[1], false); s.close_many(all, tx) }); run(&mut rt, 30);
+    assert_eq!((order(&rt), rt.state.notice.as_ref().unwrap().text.as_str()), (vec![n[1]], "Closed 3 notes"));
+    rt.click_by_role("button", "Undo"); run(&mut rt, 30);
+    assert_eq!((order(&rt), rt.state.active, rt.state.closed.len()), (n.clone(), n[1], 0));
+    rt.state.finish();
+    let mut rt = start(&d, vec![]);
+    assert_eq!(order(&rt), n);
+    for (id, t) in n.iter().zip(["a", "b", "c", "d"]) { rt.update(|s, tx| s.select(*id, tx)); run(&mut rt, 2); assert_eq!(body(&rt), t); }
+    std::fs::remove_dir_all(&d).unwrap();
+}
+#[test] fn one_closed_note_is_deleted_for_good() {
+    let d = dir("delete-one");
+    std::fs::create_dir_all(&d).unwrap();
+    let f = d.join("real.txt");
+    std::fs::write(&f, "mine").unwrap();
+    let mut rt = start(&d, vec![]);
+    let n = several(&mut rt, &["stays", "goes", "open"]);
+    rt.update(|s, tx| s.open_path(&f, tx)); run(&mut rt, 10);
+    let file = rt.state.active;
+    rt.update(|s, tx| for id in [n[0], n[1], file] { s.close(id, tx) }); run(&mut rt, 30);
+    rt.state.flush();
+    press(&mut rt, Key::Command('h'), Mods { shift: true, ..ctrl() }); run(&mut rt, 20);
+    if rt.state.panel != Some(Panel::History) { rt.update(|s, _| s.show_history()); run(&mut rt, 20); }
+    rt.click(&format!("del-{}", n[1])); run(&mut rt, 4);
+    assert_eq!(rt.state.closed.len(), 3, "the first press only asks");
+    rt.click(&format!("del-{}", n[1])); run(&mut rt, 4);
+    rt.update(|s, tx| s.delete_closed(file, tx)); run(&mut rt, 4);
+    assert_eq!(rt.state.closed.iter().map(|m| m.id).collect::<Vec<_>>(), [n[0]]);
+    rt.state.finish();
+    assert!(!d.join(format!("notes/{}.txt", n[1])).exists() && d.join(format!("notes/{}.txt", n[0])).exists());
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), "mine", "the file itself is never touched");
+    assert_eq!(start(&d, vec![]).state.closed.len(), 1);
+    std::fs::remove_dir_all(&d).unwrap();
+}
+#[test] fn recent_files_are_kept_and_reopen() {
+    let d = dir("recent");
+    std::fs::create_dir_all(d.join("x")).unwrap();
+    let (a, b) = (d.join("a.txt"), d.join("x").join("a.txt"));
+    for f in [&a, &b] { std::fs::write(f, "hi").unwrap(); }
+    let mut rt = start(&d.join("home"), vec![a.clone(), b.clone()]);
+    assert_eq!(rt.state.set.recent, [b.clone(), a.clone()]);
+    assert_eq!(rt.state.recent()[0].0, "a.txt (x)", "two of one name are told apart");
+    rt.state.finish();
+    let mut rt = start(&d.join("home"), vec![]);
+    assert_eq!(rt.state.set.recent.len(), 2);
+    std::fs::remove_file(&b).unwrap();
+    for id in order(&rt) { rt.update(|s, tx| s.close(id, tx)); }
+    run(&mut rt, 30);
+    rt.update(|s, tx| s.open_path(&b, tx));
+    assert_eq!(rt.state.set.recent, [a], "a file that is gone leaves the list");
+    assert!(rt.state.notice.as_ref().unwrap().text.starts_with("Couldn't open"));
+    rt.state.finish();
+    std::fs::remove_dir_all(&d).unwrap();
+}
+#[test] fn encoding_and_endings_change_on_the_next_save() {
+    let d = dir("format");
+    std::fs::create_dir_all(&d).unwrap();
+    let f = d.join("a.txt");
+    std::fs::write(&f, "a\nb\n").unwrap();
+    let mut rt = start(&d.join("home"), vec![f.clone()]);
+    rt.click("st-line"); run(&mut rt, 20);
+    rt.click_by_role("menuitemradio", "CRLF (Windows)"); run(&mut rt, 20);
+    assert!(rt.state.cur().crlf && rt.state.cur().meta.dirty);
+    assert_eq!(std::fs::read(&f).unwrap(), b"a\nb\n", "not before it is saved");
+    rt.state.finish();
+    let mut rt = start(&d.join("home"), vec![]);
+    assert!(rt.state.cur().crlf, "the choice outlives a restart");
+    press(&mut rt, Key::Command('s'), ctrl());
+    assert_eq!(std::fs::read(&f).unwrap(), b"a\r\nb\r\n");
+    rt.update(|s, tx| s.save_as_format(crate::files::Enc::Utf8Bom, false, tx)); press(&mut rt, Key::Command('s'), ctrl());
+    assert_eq!(std::fs::read(&f).unwrap(), b"\xef\xbb\xbfa\nb\n");
+    assert!(!rt.state.cur().meta.dirty && rt.state.cur().meta.wants.is_none());
+    rt.click("st-at"); run(&mut rt, 20);
+    assert!(rt.state.goto.is_some());
+    rt.state.finish();
+    std::fs::remove_dir_all(&d).unwrap();
+}
+#[test] fn find_takes_patterns_and_keeps_to_the_selection() {
+    let d = dir("pattern");
+    let mut rt = start(&d, vec![]);
+    typed(&mut rt, "a1 b2 c3 d4");
+    rt.state.cur_mut().doc.set_selection(3, 8); // b2 c3
+    press(&mut rt, Key::Command('h'), ctrl()); run(&mut rt, 10);
+    rt.click("f-pattern"); run(&mut rt, 4);
+    rt.state.find.q = rune::TextEdit::new(r"([a-z])(\d)"); run(&mut rt, 4);
+    assert_eq!(rt.state.find.hits.len(), 4);
+    rt.update(|s, tx| s.find_step(false, tx)); run(&mut rt, 4);
+    rt.click("f-within"); run(&mut rt, 4);
+    assert_eq!(rt.state.find.hits, [3..5, 6..8], "what was selected when find opened");
+    rt.state.find.with = rune::TextEdit::new("$2-$1-$2"); run(&mut rt, 2);
+    rt.click_by_role("button", "Replace all"); run(&mut rt, 4);
+    assert_eq!(body(&rt), "a1 2-b-2 3-c-3 d4");
+    assert_eq!(rt.state.find.scope.as_ref().unwrap().1, 3..14, "grown with what was replaced");
+    rt.state.find.q = rune::TextEdit::new("("); run(&mut rt, 4);
+    assert!(rt.state.find.bad && rt.state.find.hits.is_empty());
+    press(&mut rt, Key::Escape, Mods::default()); run(&mut rt, 10);
+    assert!(rt.state.find.scope.is_none());
+    press(&mut rt, Key::Command('z'), ctrl());
+    assert_eq!(body(&rt), "a1 b2 c3 d4");
+    rt.state.finish();
+    std::fs::remove_dir_all(&d).unwrap();
+}
+#[test] fn several_cursors_from_the_keyboard() {
+    let d = dir("cursors");
+    let mut rt = start(&d, vec![]);
+    typed(&mut rt, "- cat\ncat\ncat");
+    rt.state.cur_mut().doc.set_selection(2, 5); run(&mut rt, 2);
+    press(&mut rt, Key::Command('j'), ctrl()); press(&mut rt, Key::Command('j'), ctrl());
+    typed(&mut rt, "dog");
+    assert_eq!(body(&rt), "- dog\n- dog\n- dog");
+    press(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(body(&rt).matches("dog\n").count(), 3, "Enter works at each: {:?}", body(&rt));
+    press(&mut rt, Key::Escape, Mods::default());
+    assert!(!rt.state.cur().doc.has_extra_carets());
+    rt.state.cur_mut().doc.set_caret(0); run(&mut rt, 2);
+    press(&mut rt, Key::Down, Mods { alt: true, ..ctrl() });
+    assert!(rt.state.cur().doc.has_extra_carets());
+    rt.state.finish();
+    std::fs::remove_dir_all(&d).unwrap();
+}
+#[test] fn comments_and_tabs_follow_the_settings() {
+    let d = dir("comment");
+    std::fs::create_dir_all(&d).unwrap();
+    let f = d.join("a.py");
+    std::fs::write(&f, "x = 1\ny = 2").unwrap();
+    let mut rt = start(&d.join("home"), vec![f]);
+    rt.state.cur_mut().doc.set_selection(0, 11); run(&mut rt, 2);
+    press(&mut rt, Key::Command('/'), ctrl()); assert_eq!(body(&rt), "# x = 1\n# y = 2");
+    press(&mut rt, Key::Command('/'), ctrl()); assert_eq!(body(&rt), "x = 1\ny = 2");
+    rt.state.cur_mut().doc.set_caret(3);
+    press(&mut rt, Key::Command('/'), ctrl()); assert_eq!((body(&rt).as_str(), rt.state.cur().doc.range()), ("# x = 1\ny = 2", (5, 5)));
+    rt.update(|s, _| { s.cur_mut().doc.set_caret(0); s.set.tab = 2 }); run(&mut rt, 4);
+    press(&mut rt, Key::Tab, Mods::default()); assert!(body(&rt).starts_with("  # x"), "{:?} {:?}", body(&rt), rt.state.cur().doc.range());
+    rt.update(|s, _| { s.cur_mut().doc.set_caret(0); s.set.tabs = true }); run(&mut rt, 4);
+    press(&mut rt, Key::Tab, Mods::default()); assert!(body(&rt).starts_with("\t  # x"), "{:?}", body(&rt));
+    press(&mut rt, Key::Command('a'), Mods { shift: true, ..ctrl() }); assert!(rt.state.set.on_top);
+    press(&mut rt, Key::Command('t'), ctrl()); press(&mut rt, Key::Command('/'), ctrl());
+    assert_eq!(rt.state.notice.as_ref().unwrap().text, "Plain text has no comments");
+    rt.state.finish();
+    std::fs::remove_dir_all(&d).unwrap();
+}
+#[test] fn notes_only_looked_at_leave_memory_and_come_back() {
+    let d = dir("put-away");
+    let mut rt = start(&d, vec![]);
+    let names: Vec<String> = (0..9).map(|i| format!("note {i}\nবাংলা")).collect();
+    let n = several(&mut rt, &names.iter().map(|s| s.as_str()).collect::<Vec<_>>());
+    rt.state.finish();
+    let mut rt = start(&d, vec![]);
+    let show = |rt: &mut Runtime<App>, id: u64| { rt.update(|s, tx| s.select(id, tx)); run(rt, 3); };
+    show(&mut rt, n[0]); typed(&mut rt, "edited "); let edited = body(&rt);
+    for id in &n[1..] { show(&mut rt, *id); }
+    let loaded = rt.state.notes.iter().filter(|x| x.loaded).count();
+    assert!(loaded <= 6, "{loaded} of 9 in memory");
+    let i = rt.state.ix(n[0]).unwrap();
+    assert!(rt.state.notes[i].loaded, "an edited note keeps its undo steps");
+    show(&mut rt, n[1]); assert_eq!(body(&rt), names[1]);
+    typed(&mut rt, "!"); let changed = body(&rt);
+    for id in &n[2..] { show(&mut rt, *id); assert!(body(&rt).contains("বাংলা")); }
+    show(&mut rt, n[1]); assert_eq!(body(&rt), changed);
+    rt.state.finish();
+    let mut rt = start(&d, vec![]);
+    for (i, id) in n.iter().enumerate() { show(&mut rt, *id); let want = match i { 0 => &edited, 1 => &changed, _ => &names[i] }; assert_eq!(&body(&rt), want); }
+    std::fs::remove_dir_all(&d).unwrap();
+}
+#[test] fn the_tab_bar_keeps_the_window_on_top() {
+    let d = dir("on-top");
+    let mut rt = start(&d, vec![]);
+    typed(&mut rt, "a");
+    rt.click("on-top"); run(&mut rt, 4);
+    assert!(rt.state.set.on_top);
+    rt.state.finish();
+    let mut rt = start(&d, vec![]);
+    assert!(rt.state.set.on_top, "kept for next time");
+    rt.click("on-top"); run(&mut rt, 4);
+    assert!(!rt.state.set.on_top);
+    rt.state.finish();
+    std::fs::remove_dir_all(&d).unwrap();
+}
+#[test] fn the_taskbar_list_opens_notes() {
+    let d = dir("flags");
+    let mut rt = start(&d, vec![]);
+    let n = several(&mut rt, &["a", "b"]);
+    rt.update(|s, tx| s.close(n[0], tx)); run(&mut rt, 30);
+    rt.update(|s, tx| s.flag(&format!("--note={}", n[0]), tx)); run(&mut rt, 10);
+    assert_eq!((rt.state.active, body(&rt).as_str()), (n[0], "a"), "also one that was closed since");
+    rt.update(|s, tx| { s.flag("--note=999999", tx); s.flag("--note=x", tx); s.flag("--new", tx) }); run(&mut rt, 10);
+    assert_eq!((rt.state.live().count(), body(&rt).as_str()), (3, ""));
+    rt.state.finish();
     std::fs::remove_dir_all(&d).unwrap();
 }
 #[test] fn escape_closes_every_dialog() {

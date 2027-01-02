@@ -1,9 +1,10 @@
 //! Reading and writing files without changing what the user didn't change.
 use std::{fs, io, path::Path};
 
-#[derive(Clone, Copy, PartialEq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub enum Enc { #[default] Utf8, Utf8Bom, Utf16Le, Utf16Be }
 impl Enc {
+    pub const ALL: [Enc; 4] = [Enc::Utf8, Enc::Utf8Bom, Enc::Utf16Le, Enc::Utf16Be];
     pub fn label(self) -> &'static str { match self { Enc::Utf8 => "UTF-8", Enc::Utf8Bom => "UTF-8 BOM", Enc::Utf16Le => "UTF-16 LE", Enc::Utf16Be => "UTF-16 BE" } }
 }
 pub fn decode(b: &[u8]) -> Result<(String, Enc), &'static str> {

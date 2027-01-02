@@ -1,5 +1,22 @@
 # Changelog
 
+## Next
+
+- Keep the window above the others: a button in the tab bar, Ctrl+Shift+A, or Settings > Window.
+- Keys that show or hide tPad from any program. Pick them in Settings > Window.
+- Drag tabs, and notes in the shelf, into the order you want.
+- Closing several notes at once can be undone.
+- Delete one note from history.
+- Recent files, in the File and right-click menus.
+- Click the status bar to go to a line, change the encoding or line endings, or reset the zoom.
+- Find takes patterns (regular expressions) and can keep to the selection.
+- Ctrl+J selects the next match, Ctrl+Alt+Up and Down add cursors, and Ctrl+/ comments lines.
+- Tab width, and tabs or spaces, in Settings > Editor.
+- Print, on Windows and macOS.
+- Right-click the taskbar button for a new note or a recent one.
+- The interface size buttons stay under the pointer while you click.
+- Less memory after looking through many notes.
+
 ## 0.1.1
 
 - The tab bar is slimmer.
