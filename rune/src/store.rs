@@ -77,7 +77,7 @@ pub enum Ask { /// For every note with text that isn't saved as a file.
 #[serde(default)]
 pub struct MenuSet { pub top: Vec<String>, pub rows: Vec<String> }
 impl Default for MenuSet { fn default() -> Self {
-    let all = |v: &[&str]| v.iter().map(|x| x.to_string()).collect();
+    let all = |v: &[&str]| v.iter().filter(|x| **x != "Print" || crate::os::PRINTS).map(|x| x.to_string()).collect();
     MenuSet { top: all(&["Cut", "Copy", "Paste", "Select all"]), rows: all(&["Search Google", "New note from selection", "Copy as", "Change case", "Lines", "Convert", "Markdown", "Comment lines", "Open recent", "Print", "Compare", "Insert date and time", "Language", "-", "Pin note", "Don't remember this note", "-", "Customise this menu"]) }
 } }
 /// What the bar at the bottom shows. With nothing picked there is no bar.
