@@ -1,11 +1,13 @@
 //! How tPad looks. Every colour comes from the theme, every size from the constants here.
-use crate::{app::*, files, icons as ic, lang, os, store::{self, EditRow, Mode}, textops as t, themes::Theme};
+use crate::{app::*, files, icons as ic, lang, os, store::{self, Mode}, textops as t, themes::Theme};
 use rune::{Anim, Color, Curve, Cx, Easing, Effect, El, Family, Icon, PointerPress, ScrollSpec, Spring, SpringPair, TextEdit, TextHighlight, TextStyle, Transition, Tx, col, el, row, text};
 use rune_kit::diff::{DiffMode, DiffView};
 use rune_kit::{IndentStyle, ScrollBar, SplitPane, Dialog, DialogMetrics, CodeEditor, IconButton, IconButtonVariant, Kit, Menu, MenuEntry, MenuItem, PaletteSeed, Placement, SegmentedControl, Switch, TextInput, syntax::{Syntax, SyntaxTheme}};
 
 #[path = "settings.rs"]
 mod settings;
+#[path = "builder.rs"]
+pub mod builder;
 pub use settings::visit;
 /// The heights and gaps that differ between the usual spacing and the compact one.
 pub struct Sizes { /// The row of tabs.
@@ -35,9 +37,6 @@ const WARM: Spring = Spring::new(0.12, 0.0);
 const COOL: Spring = Spring::new(0.2, 0.0);
 /// A highlight moving to another choice, and parts that fold open and shut.
 const SLIDE: Spring = Spring::new(0.22, 0.0);
-
-/// The rows of the right-click menu that settings can leave out.
-pub const MENU_PARTS: [&str; 16] = ["Search Google", "New note from selection", "Copy as", "Change case", "Lines", "Convert", "Markdown", "Comment lines", "Open recent", "Print", "Compare", "Insert date and time", "Language", "Pin note", "Don't remember this note", "Customise this menu"];
 
 pub struct Look { bg: Color, panel: Color, raised: Color, hover: Color, line: Color, text: Color, muted: Color, faint: Color, accent: Color, sel: Color, k: Kit, syn: SyntaxTheme }
 fn c(h: &str) -> Color { Color::srgb(u32::from_str_radix(&h[1..], 16).unwrap_or(0)) }
@@ -557,60 +556,59 @@ fn menu(s: &App, m: &OpenMenu, l: &Look, layer: &mut Vec<El>) {
     let _ = b.build(&l.k, layer);
 }
 fn editor_menu(s: &App, m: &OpenMenu, l: &Look, mut b: Menu) -> Menu {
-    let n = s.cur();
-    let (a, z) = n.doc.range();
-    let (some, any) = (a != z, !n.doc.text.is_empty());
     if let Some(sp) = &m.spelling {
         for f in &sp.fixes { let (f2, r) = (f.clone(), sp.range.clone()); b = b.item(item(f, "", move |s, tx| { s.edit(r.clone(), &f2, None, tx); s.focus_editor(tx) }).icon(&ic::SPELL)); }
         if sp.fixes.is_empty() { b = b.group_label("No suggestions"); }
         let w = sp.word.clone();
         b = b.item(item("Add to dictionary", "", move |s, tx| { rune::spell::learn(&w); s.focus_editor(tx) })).separator();
     }
-    let edit: Vec<(&'static Icon, &str, &str, char, fn(&mut App, &mut Tx))> = [
-        some.then_some((&ic::CUT, "Cut", "Ctrl+X", 't', (|s, tx| s.cut(tx)) as fn(&mut App, &mut Tx))), some.then_some((&ic::COPY, "Copy", "Ctrl+C", 'c', |s, tx| tx.copy(s.cur().doc.selected()))),
-        Some((&ic::PASTE, "Paste", "Ctrl+V", 'p', |s, tx| s.paste(tx))), any.then_some((&ic::ALL, "Select all", "Ctrl+A", 'a', |s, tx| { let d = &mut s.cur_mut().doc; let n = d.text.len(); d.set_selection(0, n); tx.request_poll() }))].into_iter().flatten().collect();
-    b = match s.set.menu_edit {
-        EditRow::Icons => b.custom(edit.into_iter().fold(row().w_full().px(6.0).py(2.0).gap(4.0), |r, (i, name, keys, _, f)| r.child(l.icon(i, name, keys, false, move |s, tx| { s.menu = None; f(s, tx); s.focus_editor(tx) }).key(name.to_string())))).separator(),
-        EditRow::Rows => edit.into_iter().fold(b, |b, (_, name, keys, key, f)| b.item(item(name, keys, move |s, tx| { f(s, tx); s.focus_editor(tx) }).access_key(key))).separator(),
-        EditRow::Hidden => b,
-    };
+    let top: Vec<_> = s.set.menu.top.iter().filter_map(|n| builder::find(n)).filter(|p| builder::usable(s, p)).filter_map(|p| Some((p, p.act?))).take(builder::MOST).collect();
+    if !top.is_empty() { b = b.custom(top.iter().fold(row().w_full().px(6.0).py(2.0).gap(4.0), |r, (p, f)| { let f = *f; r.child(l.icon(ic::for_menu(p.name).unwrap_or(&ic::LINES), p.name, p.keys, false, move |s, tx| { s.menu = None; f(s, tx) }).key(p.name)) })).separator(); }
     if let Some(u) = m.link.clone() {
         let v = u.clone();
         b = b.item(item("Open link", "", move |s, tx| if tx.open_url(&u).is_err() { s.say("Couldn't open that link", Some(tx)) })).item(item("Copy link", "", move |_, tx| tx.copy(&*v))).separator();
     }
-    // Every row a person can leave out, by the name settings gives it. Groups with nothing left take no line.
-    let on = |name: &str| !s.set.menu_hide.iter().any(|h| h == name);
-    let mut groups: Vec<Vec<MenuItem>> = vec![vec![], vec![]];
-    let mut add = |group: usize, name: &str, when: bool, make: &dyn Fn() -> MenuItem| if when && on(name) { groups[group].push(make()) };
-    add(0, "Search Google", some, &|| item("Search Google", "Ctrl+E", |s, tx| s.google(tx)));
-    add(0, "New note from selection", some, &|| item("New note from selection", "Ctrl+Shift+N", |s, tx| { let t = s.cur().doc.selected().to_string(); s.new_note(&t, tx); }));
-    add(0, "Copy as", some, &|| sub(m, "Copy as", vec![
-                item("Code block", "Ctrl+Shift+C", |s, tx| { let n = s.cur(); let l = if n.prose() { "" } else { n.lang() }; tx.copy(t::code_block(n.doc.selected(), l)) }),
-                item("One line", "", |s, tx| tx.copy(t::one_line(s.cur().doc.selected()))), item("JSON string", "", |s, tx| tx.copy(t::json_string(s.cur().doc.selected())))]));
-    add(0, "Change case", some, &|| sub(m, "Change case", vec![tool("UPPERCASE", false, |x| x.to_uppercase()).shortcut("Ctrl+Shift+U"), tool("lowercase", false, |x| x.to_lowercase()).shortcut("Ctrl+U"), tool("Title Case", false, t::title), tool("camelCase", false, t::camel), tool("snake_case", false, t::snake), tool("kebab-case", false, t::kebab)]));
-    add(0, "Lines", any, &|| sub(m, "Lines", vec![tool("Sort", true, t::sort), tool("Reverse", true, t::reverse), tool("Remove duplicates", true, t::dedupe), tool("Remove blank lines", true, t::drop_blank), tool("Trim line ends", true, t::trim_ends), tool("Join into one", true, t::join)]));
-    add(0, "Convert", any, &|| sub(m, "Convert", vec![attempt("Format JSON", t::json_format).shortcut("Ctrl+Shift+J"), attempt("Minify JSON", t::json_minify), tool("Encode Base64", false, t::b64_encode), attempt("Decode Base64", t::b64_decode), tool("Encode for URL", false, t::url_encode), attempt("Decode from URL", t::url_decode)]));
-    add(0, "Markdown", some, &|| sub(m, "Markdown", vec![item("Bold", "Ctrl+B", |s, tx| s.wrap("**", tx)), item("Italic", "Ctrl+I", |s, tx| s.wrap("*", tx)), item("Code", "", |s, tx| s.wrap("`", tx)), item("Link", "Ctrl+K", |s, tx| s.link(tx)), tool("Quote", true, t::quote), tool("Checklist", true, t::checklist).shortcut("Ctrl+Enter")]));
-    add(0, "Comment lines", !some && lang::comment(n.lang()).is_some(), &|| item("Comment lines", "Ctrl+/", |s, tx| { s.comment(tx); s.focus_editor(tx) }));
-    let (id, temp, recent) = (n.meta.id, n.temp, s.recent());
-    add(0, "Open recent", !some && !recent.is_empty(), &|| {
-        let mut all: Vec<MenuItem> = recent.iter().cloned().map(|(name, p)| item(name, "", move |s, tx| s.open_path(&p, tx))).collect();
-        all.push(item("Clear this list", "", |s, tx| { s.set.recent.clear(); s.mark_settings(tx) }));
-        sub(m, "Open recent", all)
-    });
-    add(0, "Print", !some && any && os::PRINTS, &|| item("Print", "", |s, tx| s.print(tx)).access_key('t'));
-    add(0, "Compare", !some && any, &|| item("Compare with clipboard", "", |s, tx| s.compare_clipboard(tx)));
-    add(0, "Compare", !some && n.meta.dirty, &|| item("Compare with saved file", "F8", |s, tx| s.compare_saved(tx)));
-    add(0, "Insert date and time", !some, &|| item("Insert date and time", "F5", |s, tx| { let (a, z) = s.cur().doc.range(); s.edit(a..z, &date_time(), None, tx); s.focus_editor(tx) }));
-    add(0, "Language", !some, &|| sub(m, "Language", languages(s)));
-    add(1, "Pin note", !some, &|| item(if n.meta.pinned { "Unpin note" } else { "Pin note" }, "Ctrl+Shift+P", move |s, tx| s.pin(id, tx)));
-    add(1, "Don't remember this note", !some && n.meta.path.is_none(), &|| item(if temp { "Remember this note" } else { "Don't remember this note" }, "", move |s, tx| s.set_temp(id, !temp, tx)));
-    // Always there when the menu would be empty without it.
-    let empty = groups.iter().all(|g| g.is_empty()) && s.set.menu_edit == EditRow::Hidden;
-    if !some && on("Customise this menu") || empty { groups.push(vec![item("Customise this menu", "", |s, tx| if s.panel != Some(Panel::Menu) { s.toggle_panel(Panel::Menu, tx) }).access_key('u')]); }
-    for (i, g) in groups.into_iter().filter(|g| !g.is_empty()).enumerate() {
-        if i > 0 { b = b.separator(); }
-        b = g.into_iter().fold(b, |b, x| b.item(x));
+    // The rows in the order settings has them. A line shows only between two rows that do.
+    let (mut first, mut line) = (true, false);
+    for name in &s.set.menu.rows {
+        if name == builder::LINE { line = true; continue; }
+        for x in builder::find(name).filter(|p| builder::usable(s, p)).map_or(vec![], |p| rows(s, m, p)) {
+            if line && !first { b = b.separator(); }
+            (first, line) = (false, false);
+            b = b.item(x);
+        }
     }
+    // A menu with nothing in it would have no way back.
+    if first && top.is_empty() { b = rows(s, m, builder::find("Customise this menu").unwrap()).into_iter().fold(b, |b, x| b.item(x)); }
     b
+}
+/// What one piece of the menu puts in it.
+fn rows(s: &App, m: &OpenMenu, p: &builder::Part) -> Vec<MenuItem> {
+    let n = s.cur();
+    if let Some(f) = p.act {
+        let name = match p.name { "Pin note" if n.meta.pinned => "Unpin note", "Don't remember this note" if n.temp => "Remember this note", x => x };
+        let x = item(name, p.keys, f);
+        return vec![match p.name { "Cut" | "Print" => x.access_key('t'), "Customise this menu" => x.access_key('u'), _ => x }];
+    }
+    match p.name {
+        "Copy as" => vec![sub(m, "Copy as", vec![
+                item("Code block", "Ctrl+Shift+C", |s, tx| { let n = s.cur(); let l = if n.prose() { "" } else { n.lang() }; tx.copy(t::code_block(n.doc.selected(), l)) }),
+                item("One line", "", |s, tx| tx.copy(t::one_line(s.cur().doc.selected()))), item("JSON string", "", |s, tx| tx.copy(t::json_string(s.cur().doc.selected())))])],
+        "Change case" => vec![sub(m, "Change case", vec![tool("UPPERCASE", false, |x| x.to_uppercase()).shortcut("Ctrl+Shift+U"), tool("lowercase", false, |x| x.to_lowercase()).shortcut("Ctrl+U"), tool("Title Case", false, t::title), tool("camelCase", false, t::camel), tool("snake_case", false, t::snake), tool("kebab-case", false, t::kebab)])],
+        "Lines" => vec![sub(m, "Lines", vec![tool("Sort", true, t::sort), tool("Reverse", true, t::reverse), tool("Remove duplicates", true, t::dedupe), tool("Remove blank lines", true, t::drop_blank), tool("Trim line ends", true, t::trim_ends), tool("Join into one", true, t::join)])],
+        "Convert" => vec![sub(m, "Convert", vec![attempt("Format JSON", t::json_format).shortcut("Ctrl+Shift+J"), attempt("Minify JSON", t::json_minify), tool("Encode Base64", false, t::b64_encode), attempt("Decode Base64", t::b64_decode), tool("Encode for URL", false, t::url_encode), attempt("Decode from URL", t::url_decode)])],
+        "Markdown" => vec![sub(m, "Markdown", vec![item("Bold", "Ctrl+B", |s, tx| s.wrap("**", tx)), item("Italic", "Ctrl+I", |s, tx| s.wrap("*", tx)), item("Code", "", |s, tx| s.wrap("`", tx)), item("Link", "Ctrl+K", |s, tx| s.link(tx)), tool("Quote", true, t::quote), tool("Checklist", true, t::checklist).shortcut("Ctrl+Enter")])],
+        "Language" => vec![sub(m, "Language", languages(s))],
+        "Open recent" => {
+            let mut all: Vec<MenuItem> = s.recent().into_iter().map(|(name, p)| item(name, "", move |s, tx| s.open_path(&p, tx))).collect();
+            all.push(item("Clear this list", "", |s, tx| { s.set.recent.clear(); s.mark_settings(tx) }));
+            vec![sub(m, "Open recent", all)]
+        }
+        "Compare" => {
+            let mut all = vec![item("Compare with clipboard", "", |s, tx| s.compare_clipboard(tx))];
+            if n.meta.dirty { all.push(item("Compare with saved file", "F8", |s, tx| s.compare_saved(tx))); }
+            all
+        }
+        _ => vec![],
+    }
 }

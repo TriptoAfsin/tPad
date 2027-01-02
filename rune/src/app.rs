@@ -86,6 +86,8 @@ pub struct App {
     pub set: Settings,
     pub themes: Vec<Theme>,
     pub drag: Option<Dragging>,
+    /// The piece of the right-click menu picked in settings, and the one being dragged there.
+    pub picked: Option<String>, pub held: Option<crate::ui::builder::Held>,
     pub asking: Option<Asking>,
     /// A note that closes once the Save window has written it.
     close_saved: Option<u64>,
@@ -167,7 +169,7 @@ impl App {
     pub fn new(store: Store, open_first: Vec<PathBuf>) -> Self { let ix = store.load(); Self::with(store, ix, open_first) }
     fn with(store: Store, ix: Index, open_first: Vec<PathBuf>) -> Self {
         let mut a = App {
-            themes: themes::all(&store.dir.join("themes")).0, over: None, drag: None, asking: None, close_saved: None, hold: 0, growing: 0.0, focused: false, undo: None, doomed: None, ui_next: None, shown: vec![], flags: vec![],
+            themes: themes::all(&store.dir.join("themes")).0, over: None, drag: None, picked: None, held: None, asking: None, close_saved: None, hold: 0, growing: 0.0, focused: false, undo: None, doomed: None, ui_next: None, shown: vec![], flags: vec![],
             store, notes: vec![], closed: vec![], active: ix.active, next: ix.next, set: ix.settings,
             wheel: WheelRun::default(), menu: None, panel: None, goto: None, rename: None, notice: None, find: Find::default(), query: TextEdit::new(""), texts: HashMap::new(), hits: vec![],
             clear_armed: false, pick: 0, fonts: vec![], font_list: false, font_q: TextEdit::new(""), accent_q: TextEdit::new(""), set_q: TextEdit::new(""), types: crate::assoc::State::Off, counts: Counts::default(), unspelled: HashMap::new(), compare: None, diff: DiffState::default(), column: false, counted: None, dirty: HashSet::new(), since: None, due: 0.0, writer: None,

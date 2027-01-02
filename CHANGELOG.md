@@ -5,7 +5,10 @@
 - Closing a tab with text asks first. Choose when in Settings > Notes.
 - A tab's right-click menu has Close to the left, Close all, New note and Reopen closed note.
 - Tabs open and close as in Chrome: one smooth motion, and the next close button comes to the pointer.
-- Right-click menus fade in, and Settings > Right-click menu picks what's in them, with cut, copy and paste as icons or rows.
+- Right-click menus fade in.
+- Build your own right-click menu in Settings: drag rows to move, add or remove them, and show any action as an icon or a row.
+- If the screen tPad was on is unplugged, it opens on the nearest one at the size you left it.
+- Mac and Linux: a window closed while maximised remembers the size it goes back to.
 - Fixed: a new tab, or a note picked from history, could stay out of sight in a full row of tabs.
 - Fixed: after opening a file into an empty tab, typing did nothing until you clicked.
 - Keep the window above the others: a button in the tab bar, Ctrl+Shift+A, or Settings > Window.

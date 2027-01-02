@@ -23,6 +23,7 @@ Inside `rune/src`:
 | `app.rs` | The state and everything that changes it: notes, saving, find, compare, shortcuts (`key`) |
 | `ui.rs` | The view, a function of the state. Menus and the F1 list (`KEYS`) are here |
 | `settings.rs` | The settings dialog and its sections. A new setting also goes in `PAGES`, so the search box finds it |
+| `builder.rs` | What the page's right-click menu can hold (`PARTS`), and the builder for it in settings. A new row goes in `PARTS` and in `MenuSet`'s usual order |
 | `os.rs` | Everything that differs between Windows, macOS and Linux. Ask it instead of writing `cfg!` elsewhere |
 | `desk.rs` | tPad on the desktop: always on top, keys from anywhere, the taskbar list, printing |
 | `menus.rs` | The menu bar, one list for the Mac's own and the one in the window |

@@ -53,6 +53,8 @@ through them quickly. Tabs grow in and shrink out. Dialogs and menus slide a few
 off when the system has animations turned off. Switching notes has no fade at all: it happens hundreds of times a day, and fading a
 whole page redraws all of it.
 
+The right-click menu's builder (`builder.rs`) works out every piece's place in one function, `lay`, and draws the menu as it would be after the drop. Pieces glide to their places; the one held follows the pointer.
+
 ## Dialogs
 
 Settings dims the page. It is one panel of 900 by 600 at most: a rail of sections (208 wide, icons only when the window is narrow) beside a titled page of cards. A card is an icon, a name, one plain sentence and its control. Themes are shown as small windows wearing them, those for the current mode first. Find and compare don't, because you need to see the text. Esc closes all of them and

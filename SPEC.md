@@ -103,7 +103,7 @@ and the whole menu works from the keyboard: Shift+F10 or the Menu key opens it, 
 | R10 | On a tab | Rename, Pin, Duplicate, Copy path, Show in Explorer, Open beside, Compare with current note, Compare with saved file, Close, Close others, Close to the right, Close to the left, Close all (pinned ones stay), New note, Reopen closed note |
 | R14 | On a closed note in the shelf | Reopen, Delete for good |
 | R13 | On the page | Compare with clipboard, Compare with saved file |
-| R15 | Settings > Right-click menu | Cut, copy, paste and select all as icons, as rows, or hidden. Every other row can be taken out |
+| R15 | Settings > Right-click menu | The menu drawn as it looks and edited in place. Drag a row to move it, into the strip at the top to make it an icon (up to 7), or out to remove it. Click one for its buttons. Alt+arrows move it and Delete removes it. Dividers can be added, and one button brings the usual menu back |
 
 Convert never replaces text when the input is invalid. It says what is wrong and where.
 
@@ -121,7 +121,7 @@ Convert never replaces text when the input is invalid. It says what is wrong and
 | L4 | Opening a tab grows it in, closing shrinks it out and its neighbours slide over, all on one 200 ms curve, as in Chrome. After a click on a close button the tabs keep their width until the pointer leaves, so the next close button is under it. Right-click menus fade in. Menus, dialogs and the view switch have short transitions |
 | L6 | A file tab with edits that Ctrl+S hasn't written shows a dot. So does a note for the moment before it is autosaved |
 | L7 | The page is a rounded card on the window's frame. The frame carries the tabs, the shelf and the status bar |
-| L8 | Settings is one dialog with a list of sections (Appearance, Editor, Window, Notes, File types, Shortcuts, About) and a search box. Find and replace is a floating dialog that lists the matches and leaves the page lit |
+| L8 | Settings is one dialog with a list of sections (Appearance, Editor, Window, Right-click menu, Notes, File types, Shortcuts, About) and a search box. Find and replace is a floating dialog that lists the matches and leaves the page lit |
 | L9 | Split window: two notes side by side, both editable, with a divider that drags. Ctrl+\\ or "Open beside" on a tab. Kept over a restart |
 | L10 | Every action has a key or can be reached with keys alone. F1 lists the shortcuts |
 | L11 | The icon is a notepad with the "t" from tFiles. About shows it with the version and links to the source, the issue list and the licence |
@@ -129,6 +129,7 @@ Convert never replaces text when the input is invalid. It says what is wrong and
 | L14 | Hover fades on tabs, the shelf, toolbar and status bar buttons, settings, history, find and the scroll bar. A setting's whole card switches it |
 | L13 | The page scrolls in step with the screen. Keep the wheel turning and each notch goes further, up to four times (a switch in Settings). The middle button scrolls: click and move, or hold and drag |
 | L5 | Motion never delays typing, lasts 200 ms at most, and is off when Windows has animations turned off |
+| L19 | The window opens where it was left: the same screen, place, size and maximised state, also after a crash. If that screen is gone, it opens on the nearest one |
 
 History opens from the clock icon, and a status bar sits below. Reference: `docs/design/mockups.html` (Tabs and Shelf).
 

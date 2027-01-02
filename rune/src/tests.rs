@@ -1,6 +1,6 @@
 //! Drives the real window tree headlessly: presses, keys, and what ends up on disk.
 use crate::icons as ic;
-use crate::{app::{Answer, App, Group, MenuKind, Panel}, store::{Ask, EditRow, Mode, Store}, ui};
+use crate::{app::{Answer, App, Group, MenuKind, Panel}, store::{self, Ask, Mode, Store}, ui};
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use std::path::PathBuf;
 
@@ -729,28 +729,91 @@ fn drag(rt: &mut Runtime<App>, key: &str, by: (f32, f32)) {
     rt.state.finish();
     std::fs::remove_dir_all(&d).unwrap();
 }
+#[test] fn a_maximised_window_remembers_what_it_goes_back_to() {
+    let f = |at, size, max| store::Frame { at, size, scale: 1.5, max };
+    let (small, big) = (f((-900, 40), (800, 600), false), f((0, 0), (2560, 1392), true));
+    assert_eq!(small.or_restored(None, Some(big)), small);
+    assert_eq!(big.or_restored(Some(((10, 20), (700, 500))), Some(small)), f((10, 20), (700, 500), true));
+    assert_eq!(big.or_restored(None, Some(small)), f((-900, 40), (800, 600), true));
+    assert_eq!(big.or_restored(None, None), big);
+}
+/// Opens the menu builder, and drags the middle of one piece to a point given from the builder's corner.
+fn build_menu(rt: &mut Runtime<App>) { press(rt, Key::Command(','), ctrl()); run(rt, 20); rt.update(|s, _| s.panel = Some(Panel::Menu)); run(rt, 30); }
+fn carry(rt: &mut Runtime<App>, key: &str, to: (f32, f32), drop: bool) {
+    let ([x, y, w, h], [bx, by, _, _]) = (rt.presented(key).unwrap().0, rt.presented("menu-builder").unwrap().0);
+    let (px, py) = (x + w * 0.5, y + h * 0.5);
+    rt.pointer_move(px, py); rt.pointer_down(px, py); rt.pointer_move(px + 3.0, py + 6.0); run(rt, 2);
+    rt.pointer_move(bx + to.0, by + to.1); run(rt, 20);
+    if drop { rt.pointer_up(bx + to.0, by + to.1); run(rt, 30); }
+}
+#[test] fn the_right_click_menu_is_built_by_dragging() {
+    let d = dir("menu-drag");
+    let mut rt = start(&d, vec![]);
+    build_menu(&mut rt);
+    let usual = store::MenuSet::default();
+    let rows = |rt: &Runtime<App>| rt.state.set.menu.rows.clone();
+    // Held, it follows the pointer and the others make room; nothing changes until it is dropped.
+    let was = rt.presented("part-Search Google").unwrap().0;
+    carry(&mut rt, "part-Lines", (100.0, 50.0), false);
+    assert_eq!(rt.state.set.menu, usual);
+    assert!(rt.presented("part-Search Google").unwrap().0[1] > was[1] + 20.0);
+    press(&mut rt, Key::Escape, Mods::default()); run(&mut rt, 20);
+    let [bx, by, _, _] = rt.presented("menu-builder").map_or([0.0; 4], |p| p.0);
+    rt.pointer_up(bx + 100.0, by + 50.0); run(&mut rt, 20);
+    assert_eq!(rt.state.set.menu, usual, "Escape lets go of it");
+    if rt.state.panel != Some(Panel::Menu) { build_menu(&mut rt); }
+    carry(&mut rt, "part-Lines", (100.0, 50.0), true);
+    assert_eq!((rows(&rt)[0].as_str(), rows(&rt).len()), ("Lines", usual.rows.len()));
+    // Into the strip it becomes an icon; what opens a list can't.
+    carry(&mut rt, "part-Search Google", (10.0, 20.0), true);
+    assert_eq!(rt.state.set.menu.top, ["Search Google", "Cut", "Copy", "Paste", "Select all"]);
+    carry(&mut rt, "part-Lines", (10.0, 20.0), true);
+    assert_eq!((rt.state.set.menu.top.len(), rows(&rt)[0].as_str()), (5, "Lines"));
+    // Out of the menu, and back in by a click.
+    carry(&mut rt, "part-Convert", (420.0, 300.0), true);
+    assert!(!rows(&rt).contains(&"Convert".to_string()));
+    rt.click("part-Convert"); run(&mut rt, 30);
+    assert_eq!(rows(&rt).last().unwrap(), "Convert");
+    // A new line, moved past another one.
+    let lines = |rt: &Runtime<App>| rows(rt).iter().filter(|n| *n == "-").count();
+    rt.click("part-line-new"); run(&mut rt, 30); assert_eq!(lines(&rt), 3);
+    carry(&mut rt, "part-line-1", (100.0, 50.0), true);
+    assert_eq!((rows(&rt)[0].as_str(), lines(&rt)), ("-", 3));
+    let set = rt.state.set.menu.clone();
+    rt.state.finish();
+    let mut rt = start(&d, vec![]);
+    assert_eq!(rt.state.set.menu, set, "kept after a restart");
+    rt.state.finish();
+    std::fs::remove_dir_all(&d).unwrap();
+}
 #[test] fn the_right_click_menu_can_be_changed() {
     let d = dir("menu-own");
     let mut rt = start(&d, vec![]);
     typed(&mut rt, "hello"); rt.state.cur_mut().doc.set_selection(0, 5); run(&mut rt, 2);
     let (none, sh) = (Mods::default(), Mods { shift: true, ..Mods::default() });
-    press(&mut rt, Key::Command(','), ctrl()); run(&mut rt, 20);
-    rt.update(|s, _| s.panel = Some(Panel::Menu)); run(&mut rt, 20);
-    rt.click_by_role("radio", "Rows"); rt.click("part-Change case"); run(&mut rt, 4);
+    build_menu(&mut rt);
+    // By the buttons of the picked piece.
+    rt.click("part-Cut"); run(&mut rt, 20); rt.click("menu-row-it"); run(&mut rt, 20);
+    rt.click("menu-on"); run(&mut rt, 20);
+    assert_eq!(rt.state.set.menu.rows[..2], ["Search Google", "Cut"]);
+    rt.click("part-Change case"); run(&mut rt, 20); rt.click("menu-out"); run(&mut rt, 20);
+    // And by keys alone.
+    rt.click("part-Convert"); run(&mut rt, 20);
+    press(&mut rt, Key::Up, Mods { alt: true, ..none }); run(&mut rt, 20);
+    let at = |rt: &Runtime<App>, n: &str| rt.state.set.menu.rows.iter().position(|x| x == n);
+    assert!(at(&rt, "Convert") < at(&rt, "Lines"));
+    press(&mut rt, Key::Delete, none); run(&mut rt, 20); assert_eq!(at(&rt, "Convert"), None);
     press(&mut rt, Key::Escape, none); run(&mut rt, 20);
     press(&mut rt, Key::Function(10), sh); run(&mut rt, 20);
     assert!(rt.find_by_role("menuitem", "Change case").is_err() && rt.find_by_role("menuitem", "Copy as").is_ok());
     rt.click_by_role("menuitem", "Cut"); run(&mut rt, 20);
     assert_eq!(body(&rt), "");
-    rt.state.finish();
-    let mut rt = start(&d, vec![]);
-    assert_eq!((rt.state.set.menu_edit, rt.state.set.menu_hide.clone()), (EditRow::Rows, vec!["Change case".to_string()]));
     // With everything taken out there is still a way back.
-    rt.update(|s, _| { s.set.menu_edit = EditRow::Hidden; s.set.menu_hide = ui::MENU_PARTS.iter().map(|x| x.to_string()).collect() });
+    rt.update(|s, _| s.set.menu = store::MenuSet { top: vec![], rows: vec!["-".into(), "No such row".into()] });
     press(&mut rt, Key::Function(10), sh); run(&mut rt, 20);
-    rt.click_by_role("menuitem", "Customise this menu"); run(&mut rt, 20);
+    rt.click_by_role("menuitem", "Customise this menu"); run(&mut rt, 30);
     rt.click("menu-reset"); run(&mut rt, 4);
-    assert!(rt.state.set.menu_hide.is_empty() && rt.state.set.menu_edit == EditRow::Icons);
+    assert_eq!(rt.state.set.menu, store::MenuSet::default());
     rt.state.finish();
     std::fs::remove_dir_all(&d).unwrap();
 }

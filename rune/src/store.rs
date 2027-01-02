@@ -44,6 +44,13 @@ pub enum Mode { #[default] System, Light, Dark }
 /// Where the window was: outer corner and content size in pixels, and the display's scale.
 #[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Frame { pub at: (i32, i32), pub size: (u32, u32), pub scale: f64, pub max: bool }
+impl Frame {
+    /// A maximised window keeps the place and size it goes back to: the system's record of it, or the last one seen where the system has none (Mac, Linux).
+    pub fn or_restored(self, restore: Option<((i32, i32), (u32, u32))>, last: Option<Frame>) -> Frame {
+        if !self.max { return self; }
+        match (restore, last) { (Some((at, size)), _) => Frame { at, size, ..self }, (None, Some(f)) => Frame { max: true, ..f }, _ => self }
+    }
+}
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(default)]
 pub struct Settings { pub mode: Mode, pub light: String, pub dark: String, pub accent: String,
@@ -59,14 +66,20 @@ pub struct Settings { pub mode: Mode, pub light: String, pub dark: String, pub a
     pub on_top: bool, pub hotkey: String,
     /// Files opened or saved, the latest first.
     pub recent: Vec<PathBuf>,
-    /// When closing a tab asks first, how the right-click menu shows cut, copy and paste, and the rows taken out of it.
-    pub ask: Ask, pub menu_edit: EditRow, pub menu_hide: Vec<String> }
+    /// When closing a tab asks first, and what the right-click menu holds.
+    pub ask: Ask, pub menu: MenuSet }
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
 pub enum Ask { /// For every note with text that isn't saved as a file.
     #[default] Notes, /// Only when edits to a file, or a private note, would be left behind.
     Files, Never }
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
-pub enum EditRow { #[default] Icons, Rows, Hidden }
+/// The right-click menu: the icons at its top, then its rows in order, where "-" is a line.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct MenuSet { pub top: Vec<String>, pub rows: Vec<String> }
+impl Default for MenuSet { fn default() -> Self {
+    let all = |v: &[&str]| v.iter().map(|x| x.to_string()).collect();
+    MenuSet { top: all(&["Cut", "Copy", "Paste", "Select all"]), rows: all(&["Search Google", "New note from selection", "Copy as", "Change case", "Lines", "Convert", "Markdown", "Comment lines", "Open recent", "Print", "Compare", "Insert date and time", "Language", "-", "Pin note", "Don't remember this note", "-", "Customise this menu"]) }
+} }
 /// What the bar at the bottom shows. With nothing picked there is no bar.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
@@ -79,7 +92,7 @@ impl StatusBar {
     pub fn any(&self) -> bool { let mut s = self.clone(); Self::PARTS.iter().any(|p| *p.1(&mut s)) }
 }
 impl Default for Settings {
-    fn default() -> Self { Settings { mode: Mode::System, light: "Light".into(), dark: "tFiles".into(), accent: String::new(), beside: None, beside_left: false, split: 0.5, wrap: true, numbers: false, spell: true, speed_up: true, shelf: false, menu_bar: false, compact: false, tab: 4, tabs: false, on_top: false, hotkey: String::new(), recent: vec![], ask: Ask::Notes, menu_edit: EditRow::Icons, menu_hide: vec![], status: StatusBar::default(), zoom: 1.0, ui: 1.0, font: crate::os::FONT.into(), font_size: 14.0, frame: None } }
+    fn default() -> Self { Settings { mode: Mode::System, light: "Light".into(), dark: "tFiles".into(), accent: String::new(), beside: None, beside_left: false, split: 0.5, wrap: true, numbers: false, spell: true, speed_up: true, shelf: false, menu_bar: false, compact: false, tab: 4, tabs: false, on_top: false, hotkey: String::new(), recent: vec![], ask: Ask::Notes, menu: MenuSet::default(), status: StatusBar::default(), zoom: 1.0, ui: 1.0, font: crate::os::FONT.into(), font_size: 14.0, frame: None } }
 }
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
 #[serde(default)]
